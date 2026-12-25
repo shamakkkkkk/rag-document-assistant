@@ -1,12 +1,9 @@
-# Render Blueprint: the whole app (web app + API + PostgreSQL) in one go.
-# Render dashboard -> New -> Blueprint -> select this repository -> enter OPENAI_API_KEY -> Apply.
-databases:
-  - name: rag-db
-    plan: free
-    databaseName: rag
-    user: rag
-    ipAllowList: []            # reachable only from inside Render
-
+# Render Blueprint: free, long-lived hosting.
+#   - Web app + API: one free Render web service (this file).
+#   - Database: a free Neon PostgreSQL (neon.com). Unlike Render's free database it is not deleted after 30 days.
+#   - AI: Google Gemini's free tier through its OpenAI-compatible API (key from aistudio.google.com).
+# Render dashboard -> New -> Blueprint -> select this repository -> paste DATABASE_URL and OPENAI_API_KEY -> Apply.
+# To use OpenAI instead: delete OPENAI_BASE_URL, OPENAI_CHAT_MODEL and OPENAI_EMBED_MODEL below and paste an OpenAI key.
 services:
   - type: web
     name: rag-assistant
@@ -17,10 +14,16 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: rag-db
-          property: connectionString
+        sync: false            # Neon connection string (postgresql://...neon.tech/...?sslmode=require)
       - key: OPENAI_API_KEY
-        sync: false            # Render asks for it when you create the Blueprint
+        sync: false            # Gemini API key (or an OpenAI key, see above)
+      - key: OPENAI_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: OPENAI_CHAT_MODEL
+        value: gemini-flash-latest
+      - key: OPENAI_EMBED_MODEL
+        value: gemini-embedding-001
+      - key: DEFAULT_PROVIDER
+        value: openai
       - key: LOCAL_AI_ENABLED
         value: "0"             # the local AI cannot run on Render's free tier

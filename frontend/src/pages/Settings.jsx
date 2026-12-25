@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 
-const OPENAI_CHAT_MODELS = ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1']
-const OPENAI_EMBED_MODELS = ['text-embedding-3-small', 'text-embedding-3-large']
+const OPENAI_CHAT_MODELS = ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'gemini-flash-latest']
+const OPENAI_EMBED_MODELS = ['text-embedding-3-small', 'text-embedding-3-large', 'gemini-embedding-001']
 
 export default function Settings() {
   const [form, setForm] = useState(null)

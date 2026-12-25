@@ -68,3 +68,17 @@ def test_wrong_embedding_dimension_is_rejected(monkeypatch):
         assert "768" in str(exc)
     else:
         raise AssertionError("expected ProviderError")
+
+
+def test_fit_dimensions_cuts_and_normalizes_gemini_vectors():
+    vec = [1.0] * 3072
+    out = providers._fit_dimensions("gemini-embedding-001", vec)
+    assert len(out) == 768
+    assert abs(sum(x * x for x in out) - 1.0) < 1e-9
+
+
+def test_fit_dimensions_leaves_other_models_alone():
+    vec = [1.0] * 1536
+    assert providers._fit_dimensions("text-embedding-ada-002", vec) is vec
+    short = [0.5] * 768
+    assert providers._fit_dimensions("gemini-embedding-001", short) is short

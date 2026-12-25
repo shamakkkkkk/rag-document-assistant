@@ -1,5 +1,6 @@
 """LLM + embedding providers: local Ollama (managed by docker compose) and OpenAI. Plain HTTP via httpx."""
 import logging
+import math
 
 import httpx
 
@@ -151,6 +152,17 @@ def _check_openai(resp: httpx.Response) -> None:
     raise ProviderError(f"OpenAI error {resp.status_code}: {text}")
 
 
+def _fit_dimensions(model: str, vec: list[float]) -> list[float]:
+    """Gemini embedding models are Matryoshka-trained: their 3072-dimension vectors can be cut
+    to the first EMBED_DIM values and re-normalized. Gemini's OpenAI-compatible endpoint does not
+    document a `dimensions` parameter, so the cut happens here. Other vectors pass through unchanged."""
+    if len(vec) <= EMBED_DIM or not model.startswith("gemini-embedding"):
+        return vec
+    cut = vec[:EMBED_DIM]
+    norm = math.sqrt(sum(x * x for x in cut)) or 1.0
+    return [x / norm for x in cut]
+
+
 def _embed_openai(cfg: ProviderConfig, texts: list[str]) -> list[list[float]]:
     headers = _openai_headers(cfg)
     out: list[list[float]] = []
@@ -165,7 +177,7 @@ def _embed_openai(cfg: ProviderConfig, texts: list[str]) -> list[list[float]]:
                 raise _openai_unreachable(exc) from exc
             _check_openai(resp)
             data = sorted(resp.json()["data"], key=lambda d: d["index"])
-            out.extend(d["embedding"] for d in data)
+            out.extend(_fit_dimensions(cfg.openai_embed_model, d["embedding"]) for d in data)
     return out
 
 
@@ -207,7 +219,7 @@ def embed_texts(cfg: ProviderConfig, texts: list[str], kind: str = "document") -
         if len(vec) != EMBED_DIM:
             raise ProviderError(
                 f"Embedding model '{cfg.embed_model}' returns {len(vec)}-dimension vectors, "
-                f"but this app stores {EMBED_DIM}. Use a text-embedding-3-* model."
+                f"but this app stores {EMBED_DIM}. Use a text-embedding-3-* or gemini-embedding-* model."
             )
     return vectors
 

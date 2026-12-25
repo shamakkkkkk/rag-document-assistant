@@ -183,48 +183,51 @@ docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine \
 
 Two ways, depending on whether you want the local AI.
 
-| | **A. Render (everything in one place)** | **B. One server with Docker** |
+| | **A. Free hosting (Render + Neon + Gemini)** | **B. One server with Docker** |
 |---|---|---|
-| Best for | Portfolio demo, no server to manage | Local AI, full control |
-| AI | OpenAI | Local AI or OpenAI |
-| Cost | Free tiers (see caveats) | A VPS (8 GB RAM for the local AI) |
+| Best for | Portfolio demo, no server to manage, $0 | Local AI, full control |
+| AI | Google Gemini free tier (or OpenAI) | Local AI or OpenAI |
+| Cost | Free, no time limit (see caveats) | A VPS (8 GB RAM for the local AI) |
 
-### A. Render: web app, API and database together
+### A. Free hosting: Render + Neon + Gemini
 
-On Render the whole app is **one web service** (the `Dockerfile` in the repository root builds the React app and serves it from the API, so there is one URL and nothing to wire together) plus **one PostgreSQL database**. The free tiers cannot run the local AI, so this setup uses OpenAI.
+Three free services, none of which expires:
 
-**With the Blueprint (recommended, about 5 minutes of clicking)**
+- **Render** runs the web app and the API as **one free web service** (the `Dockerfile` in the repository root builds the React app and serves it from the API, so there is one URL).
+- **Neon** hosts PostgreSQL with pgvector. Render's own free database is deleted after 30 days, so it is not used.
+- **Google Gemini** answers questions and builds the search index through its OpenAI-compatible API, on the free tier. The local AI cannot run on free hosting.
+
+**1. Database (Neon, 2 minutes)**
+
+1. Sign up at [neon.com](https://neon.com) and create a project (pick the region closest to your Render region, e.g. *Frankfurt* or *US East*).
+2. On the project dashboard press **Connect** and copy the connection string. It looks like `postgresql://user:password@ep-....neon.tech/neondb?sslmode=require`.
+
+The app enables pgvector and creates its tables on the first start.
+
+**2. AI key (Gemini, 1 minute)**
+
+Open [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and press **Create API key**. No card is needed for the free tier.
+
+**3. Web app (Render, 5 minutes)**
 
 1. Push the project to a GitHub repository.
 2. In Render: **New → Blueprint**, select the repository.
-3. Render reads `render.yaml`, shows the service `rag-assistant` and the database `rag-db`, and asks for `OPENAI_API_KEY`. Paste your key.
+3. Render reads `render.yaml` and asks for two values: `DATABASE_URL` (the Neon string) and `OPENAI_API_KEY` (the Gemini key).
 4. Click **Apply**. The first build takes several minutes.
-5. Open the service URL (`https://rag-assistant-….onrender.com`). Go to **Settings** and press **Save and test connection**.
+5. Open the service URL (`https://rag-assistant-….onrender.com`), go to **Settings** and press **Save and test connection**.
 
-**Without the Blueprint**
+The Blueprint points the app at Gemini with `OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`, chat model `gemini-flash-latest` and embedding model `gemini-embedding-001`. Gemini returns 3072-dimension vectors; the app keeps the first 768 and re-normalizes them, which this model is designed for. If Google renames the chat model, change it in **Settings** (the list of names is at [ai.google.dev/gemini-api/docs/models](https://ai.google.dev/gemini-api/docs/models)).
 
-1. **New → PostgreSQL**: name `rag-db`, database `rag`, user `rag`. Copy its **Internal Database URL**.
-2. **New → Web Service**, select the repository and set:
-
-| Field | Value |
-|---|---|
-| Language / Runtime | Docker |
-| Dockerfile Path | `./Dockerfile` |
-| Docker Build Context Directory | `.` |
-| Instance type | Free |
-| Health Check Path | `/api/health` |
-| Region | the same as the database |
-
-Environment variables: `DATABASE_URL` (the Internal Database URL), `OPENAI_API_KEY`, and `LOCAL_AI_ENABLED` = `0`.
+*Prefer OpenAI? Delete `OPENAI_BASE_URL`, `OPENAI_CHAT_MODEL` and `OPENAI_EMBED_MODEL` from `render.yaml` and paste an OpenAI key. OpenAI is paid. Switching the embedding provider later means re-uploading the documents, because the old index was built with the other model.*
 
 **Things to know about the free tiers**
 
-- **The free database expires.** Render deletes a free PostgreSQL database 30 days after creation (you get 14 extra days to upgrade it to a paid plan first). For a long-lived demo, upgrade the database in the Render dashboard, or point `DATABASE_URL` at another PostgreSQL with pgvector.
-- **Cold starts.** A free web service sleeps after 15 minutes without traffic and takes about a minute to wake up. Open the URL a minute before a demo.
-- **Anyone with the link can use the app.** There is no login, so uploads, deletions and OpenAI usage are open to whoever finds the URL. Share the link only with people you trust, use a dedicated OpenAI key and set a monthly spending limit in the OpenAI dashboard.
-- **Free plans change.** Check the current limits on Render's pricing page.
+- **Cold starts.** A free Render service sleeps after 15 minutes without traffic and takes about a minute to wake up. Open the URL a minute before a demo. Neon also pauses an idle database and wakes it in about a second.
+- **Limits.** Neon's free plan gives about 0.5 to 1 GB per project, plenty for hundreds of documents. Gemini's free tier has per-minute and per-day request limits; large PDFs may hit them, and on the free tier Google may use the requests to improve its products, so don't upload private documents.
+- **Anyone with the link can use the app.** There is no login, so uploads, deletions and your AI quota are open to whoever finds the URL. Share the link only with people you trust.
+- **Free plans change.** Check the current limits on the Render, Neon and Gemini pricing pages.
 
-*Hosting the frontend separately (for example on Vercel) also works: set the build variable `VITE_API_URL` to the API URL and `CORS_ORIGINS` on the API to the frontend URL. You don't need this on Render with the setup above.*
+*Hosting the frontend separately (for example on Vercel) also works: set the build variable `VITE_API_URL` to the API URL and `CORS_ORIGINS` on the API to the frontend URL. You don't need this with the setup above.*
 
 ### B. One server with Docker
 
