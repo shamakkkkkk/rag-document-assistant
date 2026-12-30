@@ -31,8 +31,7 @@ class ProviderConfig:
 
     @property
     def min_similarity(self) -> float:
-        return config.MIN_SIMILARITY_LOCAL if self.provider == "local" else config.MIN_SIMILARITY_OPENAI
-
+        return config.min_similarity_for(self.embed_model)
 
 
 def _load(db: Session) -> dict[str, str]:

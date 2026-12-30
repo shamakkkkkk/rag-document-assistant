@@ -1,0 +1,26 @@
+[
+  {
+    "id": "handbook",
+    "filename": "employee-handbook.pdf",
+    "title": "Employee handbook",
+    "description": "6 pages of rules on leave, travel, pay and remote work at a fictional map publisher.",
+    "questions": [
+      "How many vacation days do I get?",
+      "What should I do if my laptop is stolen?",
+      "How long can I work from another country?",
+      "Can I bring my dog to the office?"
+    ]
+  },
+  {
+    "id": "espresso",
+    "filename": "espresso-machine-manual.pdf",
+    "title": "Espresso machine manual",
+    "description": "5 pages of instructions, error codes and part numbers for a fictional coffee machine.",
+    "questions": [
+      "What does error E05 mean?",
+      "How often should I descale the machine?",
+      "Which part do I need if steam is weak?",
+      "Does the machine have an app?"
+    ]
+  }
+]

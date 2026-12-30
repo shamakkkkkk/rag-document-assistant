@@ -1,4 +1,5 @@
 """Tiny thread-safe holder for the local-model download progress (written by model_manager)."""
+
 import threading
 
 _lock = threading.Lock()

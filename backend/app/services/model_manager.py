@@ -4,6 +4,7 @@ A background thread starts with the API, waits for the Ollama service, then pull
 model through Ollama's HTTP API, retrying until it succeeds. Progress is exposed via pull_state.
 It re-checks every 30 seconds, so a wiped volume heals itself too.
 """
+
 import json
 import logging
 import threading
@@ -34,27 +35,31 @@ def _pull(base_url: str, model: str) -> None:
     """Pull one model, streaming progress. Raises on failure."""
     log.info("Downloading local model %s ...", model)
     pull_state.update(model=model, percent=0, error=None)
-    timeout = httpx.Timeout(None, connect=10.0)
-    with httpx.Client(timeout=timeout) as client:
-        with client.stream("POST", f"{base_url}/api/pull", json={"model": model, "stream": True}) as resp:
-            if resp.status_code >= 400:
-                resp.read()
-                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
-            for line in resp.iter_lines():
-                if not line:
-                    continue
-                try:
-                    data = json.loads(line)
-                except ValueError:
-                    continue
-                if data.get("error"):
-                    raise RuntimeError(str(data["error"])[:200])
-                total = data.get("total") or 0
-                if total > 5_000_000:  # ignore tiny metadata layers so the percentage doesn't jump
-                    percent = int((data.get("completed") or 0) * 100 / total)
-                    pull_state.update(percent=max(0, min(100, percent)))
-                if data.get("status") == "success":
-                    break
+    # Ollama reports progress all the time. Silence for minutes means a dead connection: give up,
+    # and the loop in _run() starts again where the download stopped.
+    timeout = httpx.Timeout(300.0, connect=10.0)
+    with (
+        httpx.Client(timeout=timeout) as client,
+        client.stream("POST", f"{base_url}/api/pull", json={"model": model, "stream": True}) as resp,
+    ):
+        if resp.status_code >= 400:
+            resp.read()
+            raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+        for line in resp.iter_lines():
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if data.get("error"):
+                raise RuntimeError(str(data["error"])[:200])
+            total = data.get("total") or 0
+            if total > 5_000_000:  # ignore tiny metadata layers so the percentage doesn't jump
+                percent = int((data.get("completed") or 0) * 100 / total)
+                pull_state.update(percent=max(0, min(100, percent)))
+            if data.get("status") == "success":
+                break
     log.info("Local model %s is ready.", model)
 
 

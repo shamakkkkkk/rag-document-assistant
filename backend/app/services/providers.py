@@ -1,6 +1,16 @@
-"""LLM + embedding providers: local Ollama (managed by docker compose) and OpenAI. Plain HTTP via httpx."""
+"""LLM + embedding providers: local Ollama (managed by docker compose) and any OpenAI-compatible API.
+
+Plain HTTP via httpx: two providers and three calls don't need an SDK or a framework. Answers are
+read asynchronously, because they take long and may be cancelled. The other requests are short.
+"""
+
+import asyncio
+import json
 import logging
 import math
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 import httpx
 
@@ -11,56 +21,121 @@ from app.services.settings_store import ProviderConfig
 
 log = logging.getLogger(__name__)
 
-LOCAL_STARTING = "The local AI service is starting up. Wait a minute and try again."
-LOCAL_DOWNLOADING = (
-    "The local AI models are downloading automatically (first start only, this can take several "
-    "minutes). Try again shortly."
-)
+LOCAL_STARTING = "The local AI is starting. This can take a minute."
+LOCAL_DOWNLOADING = "The local AI is downloading its models. This happens once, on the first start."
+# Texts sent per embedding request. Small batches show progress and stay within free-plan limits.
+EMBED_BATCH = {"local": 16, "openai": 32}
+# Search models are trained with a label in front of each text: (for passages, for questions).
+EMBED_LABELS = {
+    "embeddinggemma": ("title: none | text: ", "task: search result | query: "),
+    "nomic-embed-text": ("search_document: ", "search_query: "),
+    "gemini-embedding-2": ("title: none | text: ", "task: search result | query: "),
+}
+# Longest answer of the local model, in tokens. Stops a small model that starts repeating itself.
+LOCAL_MAX_ANSWER = 700
+LOCAL_CONTEXT = 4096  # tokens for the passages, the question and the answer
 
-
-def downloading_message() -> str:
-    state = pull_state.snapshot()
-    if state["error"]:
-        return (
-            "The local AI models could not be downloaded yet (is the internet connection working?). "
-            "Retrying automatically."
-        )
-    if state["model"]:
-        percent = f" ({state['percent']}%)" if state["percent"] is not None else ""
-        return f"Downloading the local AI model {state['model']}{percent}. This happens once, on the first start."
-    return LOCAL_DOWNLOADING
+RETRY_STATUS = {429, 500, 502, 503, 504}
+QUICK_RETRY = (1, 3)  # someone is waiting for the answer
 
 
 class ProviderError(Exception):
     """A provider problem with a message that is safe and useful to show to the user."""
 
 
-def _client(read_timeout: float = 120.0) -> httpx.Client:
-    return httpx.Client(timeout=httpx.Timeout(read_timeout, connect=10.0))
+# --------------------------------------------------------------------------- HTTP helpers
 
 
-def _error_text(resp: httpx.Response) -> str:
+def _timeout(read: float) -> httpx.Timeout:
+    return httpx.Timeout(read, connect=min(10.0, read))
+
+
+def _client(read_timeout: float) -> httpx.Client:
+    return httpx.Client(timeout=_timeout(read_timeout))
+
+
+def _async_client(read_timeout: float) -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=_timeout(read_timeout))
+
+
+def _error_body(resp: httpx.Response) -> dict:
+    """The "error" object of a failed response. Gemini wraps it in a list, Ollama sends a string."""
     try:
-        err = resp.json().get("error")
-        if isinstance(err, dict):
-            return str(err.get("message", ""))[:300]
-        if err:
-            return str(err)[:300]
+        body = resp.json()
+        if isinstance(body, list):
+            body = body[0]
+        error = body.get("error")
+        return error if isinstance(error, dict) else {"message": str(error or "")}
     except Exception:
-        pass
-    return resp.text[:200]
+        return {"message": resp.text}
+
+
+def _retry_after(resp: httpx.Response) -> float:
+    try:
+        return min(float(resp.headers.get("retry-after", 0)), 120)
+    except ValueError:
+        return 0
+
+
+def _pause(resp: httpx.Response, wait: float | None) -> float | None:
+    """Seconds until a failed request should be repeated: `wait`, or more if the server asks for it.
+    None if the request worked or repeating it can't help."""
+    if wait is None or resp.status_code not in RETRY_STATUS or _error_body(resp).get("code") == "insufficient_quota":
+        return None
+    wait = max(wait, _retry_after(resp))
+    log.info("%s answered %d, trying again in %.0fs", resp.url.host, resp.status_code, wait)
+    return wait
+
+
+@asynccontextmanager
+async def _stream(
+    url: str,
+    payload: dict,
+    read_timeout: float,
+    headers: dict[str, str] | None = None,
+    waits: tuple[float, ...] = (),
+) -> AsyncIterator[httpx.Response]:
+    """POST and hand over the response while it is still arriving. Leaving the block early closes the
+    connection, and that is what makes the model stop."""
+    async with _async_client(read_timeout) as client:
+        for wait in (*waits, None):
+            async with client.stream("POST", url, json=payload, headers=headers) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()
+                pause = _pause(resp, wait)
+                if pause is None:
+                    yield resp
+                    return
+            await asyncio.sleep(pause)
 
 
 # --------------------------------------------------------------------------- Ollama (local)
 
 
+def downloading_message() -> str:
+    state = pull_state.snapshot()
+    if state["error"]:
+        return (
+            "The local AI could not download its models. Is the internet connection working? It tries again by itself."
+        )
+    if state["model"]:
+        percent = f" ({state['percent']}%)" if state["percent"] is not None else ""
+        return f"Downloading the AI model {state['model']}{percent}. This happens once, on the first start."
+    return LOCAL_DOWNLOADING
+
+
 def _check_ollama(resp: httpx.Response) -> None:
     if resp.status_code < 400:
         return
-    text = _error_text(resp)
-    if resp.status_code == 404 and "not found" in text.lower():
+    message = str(_error_body(resp).get("message", ""))[:300]
+    if resp.status_code == 404 and "not found" in message.lower():
         raise ProviderError(downloading_message())
-    raise ProviderError(f"The local AI service returned an error ({resp.status_code}): {text}")
+    if "memory" in message.lower():
+        raise ProviderError(
+            f"The local AI needs more memory. In Docker Desktop open Settings, Resources and give it at least 5 GB. "
+            f"({message})"
+        )
+    raise ProviderError(f"The local AI service returned an error ({resp.status_code}): {message}")
 
 
 def _ollama_unreachable(exc: Exception) -> ProviderError:
@@ -68,38 +143,41 @@ def _ollama_unreachable(exc: Exception) -> ProviderError:
     return ProviderError(LOCAL_STARTING)
 
 
-def _embed_ollama(cfg: ProviderConfig, texts: list[str], kind: str) -> list[list[float]]:
-    model = cfg.ollama_embed_model
-    prefix = ""
-    if "nomic" in model.lower():  # nomic-embed-text expects task prefixes
-        prefix = "search_document: " if kind == "document" else "search_query: "
-    out: list[list[float]] = []
-    with _client(300) as client:
-        for i in range(0, len(texts), 16):
-            batch = [prefix + t for t in texts[i : i + 16]]
-            try:
-                resp = client.post(f"{cfg.ollama_base_url}/api/embed", json={"model": model, "input": batch})
-            except httpx.HTTPError as exc:
-                raise _ollama_unreachable(exc) from exc
-            _check_ollama(resp)
-            out.extend(resp.json()["embeddings"])
-    return out
-
-
-def _chat_ollama(cfg: ProviderConfig, system: str, user: str) -> str:
-    payload = {
-        "model": cfg.ollama_chat_model,
-        "stream": False,
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        "options": {"temperature": 0, "num_ctx": 4096},
-    }
+def _embed_ollama(cfg: ProviderConfig, texts: list[str]) -> list[list[float]]:
     try:
-        with _client(600) as client:
-            resp = client.post(f"{cfg.ollama_base_url}/api/chat", json=payload)
+        with _client(300) as client:
+            resp = client.post(f"{cfg.ollama_base_url}/api/embed", json={"model": cfg.embed_model, "input": texts})
     except httpx.HTTPError as exc:
         raise _ollama_unreachable(exc) from exc
     _check_ollama(resp)
-    return resp.json()["message"]["content"]
+    return resp.json()["embeddings"]
+
+
+async def _stream_ollama(cfg: ProviderConfig, system: str, user: str) -> AsyncIterator[str]:
+    payload = {
+        "model": cfg.ollama_chat_model,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "options": {"temperature": 0, "num_ctx": LOCAL_CONTEXT, "num_predict": LOCAL_MAX_ANSWER},
+    }
+    try:
+        async with _stream(f"{cfg.ollama_base_url}/api/chat", payload, 600) as resp:
+            _check_ollama(resp)
+            async for line in resp.aiter_lines():
+                event = json.loads(line) if line else {}
+                if event.get("error"):
+                    raise ProviderError(f"The local AI stopped with an error: {str(event['error'])[:300]}")
+                yield event.get("message", {}).get("content", "")
+    except httpx.HTTPError as exc:
+        raise _ollama_unreachable(exc) from exc
+
+
+def _load_ollama(cfg: ProviderConfig) -> None:
+    payload = {"model": cfg.ollama_chat_model, "options": {"num_ctx": LOCAL_CONTEXT}}
+    try:
+        with _client(120) as client:
+            client.post(f"{cfg.ollama_base_url}/api/generate", json=payload)
+    except httpx.HTTPError as exc:  # it was only a head start: a real problem shows up with the question
+        log.info("The local model was not loaded ahead: %s", exc)
 
 
 def _list_ollama_models(cfg: ProviderConfig, timeout: float = 15.0) -> list[str]:
@@ -117,39 +195,43 @@ def _has_model(installed: list[str], model: str) -> bool:
     return model in installed or f"{model}:latest" in installed
 
 
-def local_status(cfg: ProviderConfig) -> tuple[bool, str]:
-    """Is the managed local AI up with both models downloaded?"""
+def local_status(cfg: ProviderConfig, embedding_only: bool = False) -> tuple[bool, str]:
+    """Is the managed local AI up with its models downloaded?"""
     try:
         installed = _list_ollama_models(cfg, timeout=3.0)
     except ProviderError:
         return False, LOCAL_STARTING
-    if not (_has_model(installed, cfg.ollama_chat_model) and _has_model(installed, cfg.ollama_embed_model)):
+    needed = [cfg.ollama_embed_model] if embedding_only else [cfg.ollama_embed_model, cfg.ollama_chat_model]
+    if not all(_has_model(installed, model) for model in needed):
         return False, downloading_message()
     return True, "Local AI is ready."
 
 
-# --------------------------------------------------------------------------- OpenAI
+# --------------------------------------------------------------------------- OpenAI-compatible API
 
 
 def _openai_headers(cfg: ProviderConfig) -> dict[str, str]:
     if not cfg.openai_api_key:
-        raise ProviderError("No OpenAI API key is set. Add one in Settings.")
+        raise ProviderError(f"No {config.CLOUD_NAME} API key is set. Add one in Settings.")
     return {"Authorization": f"Bearer {cfg.openai_api_key}"}
 
 
 def _openai_unreachable(exc: Exception) -> ProviderError:
-    return ProviderError(f"Cannot reach OpenAI ({type(exc).__name__}). Check the internet connection.")
+    return ProviderError(f"Cannot reach {config.CLOUD_NAME} ({type(exc).__name__}). Check the internet connection.")
 
 
 def _check_openai(resp: httpx.Response) -> None:
     if resp.status_code < 400:
         return
-    text = _error_text(resp)
-    if resp.status_code == 401:
-        raise ProviderError(f"OpenAI rejected the API key (401). {text}")
+    message = str(_error_body(resp).get("message", ""))[:300]
+    if resp.status_code in (401, 403) or "api key not valid" in message.lower():
+        raise ProviderError(f"{config.CLOUD_NAME} rejected the API key. {message}")
     if resp.status_code == 429:
-        raise ProviderError(f"OpenAI rate limit or quota reached (429). {text}")
-    raise ProviderError(f"OpenAI error {resp.status_code}: {text}")
+        raise ProviderError(
+            f"{config.CLOUD_NAME} is refusing requests: the rate limit or the quota is used up. "
+            f"Try again in a minute. {message}"
+        )
+    raise ProviderError(f"{config.CLOUD_NAME} error {resp.status_code}: {message}")
 
 
 def _fit_dimensions(model: str, vec: list[float]) -> list[float]:
@@ -163,56 +245,81 @@ def _fit_dimensions(model: str, vec: list[float]) -> list[float]:
     return [x / norm for x in cut]
 
 
-def _embed_openai(cfg: ProviderConfig, texts: list[str]) -> list[list[float]]:
+def _embed_openai(
+    cfg: ProviderConfig, texts: list[str], waits: tuple[float, ...], sleep: Callable[[float], object]
+) -> list[list[float]]:
     headers = _openai_headers(cfg)
-    out: list[list[float]] = []
-    with _client(120) as client:
-        for i in range(0, len(texts), 64):
-            payload: dict = {"model": cfg.openai_embed_model, "input": texts[i : i + 64]}
-            if cfg.openai_embed_model.startswith("text-embedding-3"):
-                payload["dimensions"] = EMBED_DIM
-            try:
+    payload: dict = {"model": cfg.openai_embed_model, "input": texts}
+    if cfg.openai_embed_model.startswith("text-embedding-3"):
+        payload["dimensions"] = EMBED_DIM
+    try:
+        with _client(120) as client:
+            for wait in (*waits, None):
                 resp = client.post(f"{config.OPENAI_BASE_URL}/embeddings", json=payload, headers=headers)
-            except httpx.HTTPError as exc:
-                raise _openai_unreachable(exc) from exc
-            _check_openai(resp)
-            data = sorted(resp.json()["data"], key=lambda d: d["index"])
-            out.extend(_fit_dimensions(cfg.openai_embed_model, d["embedding"]) for d in data)
-    return out
+                pause = _pause(resp, wait)
+                if pause is None:
+                    break
+                sleep(pause)
+    except httpx.HTTPError as exc:
+        raise _openai_unreachable(exc) from exc
+    _check_openai(resp)
+    data = resp.json()["data"]
+    if all("index" in item for item in data):  # optional in some compatible APIs
+        data.sort(key=lambda item: item["index"])
+    return [_fit_dimensions(cfg.openai_embed_model, item["embedding"]) for item in data]
 
 
-def _chat_openai(cfg: ProviderConfig, system: str, user: str) -> str:
+async def _stream_openai(cfg: ProviderConfig, system: str, user: str) -> AsyncIterator[str]:
     payload = {
         "model": cfg.openai_chat_model,
+        "stream": True,
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
     }
     headers = _openai_headers(cfg)
     try:
-        with _client(120) as client:
-            resp = client.post(f"{config.OPENAI_BASE_URL}/chat/completions", json=payload, headers=headers)
+        async with _stream(f"{config.OPENAI_BASE_URL}/chat/completions", payload, 120, headers, QUICK_RETRY) as resp:
+            _check_openai(resp)
+            async for line in resp.aiter_lines():
+                data = line.removeprefix("data:").strip() if line.startswith("data:") else ""
+                if not data or data == "[DONE]":
+                    continue
+                event = json.loads(data)
+                if event.get("error"):
+                    raise ProviderError(f"{config.CLOUD_NAME} stopped with an error: {str(event['error'])[:300]}")
+                for choice in event.get("choices", [])[:1]:
+                    yield (choice.get("delta") or {}).get("content") or ""
     except httpx.HTTPError as exc:
         raise _openai_unreachable(exc) from exc
-    _check_openai(resp)
-    return resp.json()["choices"][0]["message"]["content"] or ""
 
 
 # --------------------------------------------------------------------------- public API
 
 
-def provider_status(cfg: ProviderConfig) -> tuple[bool, str]:
-    """Is the ACTIVE provider usable right now? (local: service up + models downloaded; openai: key set)"""
+def provider_status(cfg: ProviderConfig, embedding_only: bool = False) -> tuple[bool, str]:
+    """Is the ACTIVE provider usable right now? (local: service up + models downloaded; openai: key set)
+    embedding_only: indexing a file needs just the small search model, which is downloaded first."""
     if cfg.provider == "openai":
         if cfg.openai_api_key:
-            return True, "OpenAI is configured."
-        return False, "OpenAI is selected but no API key is set. Add one in Settings."
-    return local_status(cfg)
+            return True, f"{config.CLOUD_NAME} is configured."
+        return False, f"{config.CLOUD_NAME} is selected but no API key is set. Add one in Settings."
+    return local_status(cfg, embedding_only)
 
 
-def embed_texts(cfg: ProviderConfig, texts: list[str], kind: str = "document") -> list[list[float]]:
-    """kind is 'document' or 'query' (only some models use it)."""
+def embed_texts(
+    cfg: ProviderConfig,
+    texts: list[str],
+    kind: str = "document",
+    retry_waits: tuple[float, ...] = QUICK_RETRY,
+    sleep: Callable[[float], object] = time.sleep,
+) -> list[list[float]]:
+    """Vectors for up to EMBED_BATCH texts. kind is 'document' or 'query' (only some models use it)."""
     if not texts:
         return []
-    vectors = _embed_ollama(cfg, texts, kind) if cfg.provider == "local" else _embed_openai(cfg, texts)
+    for_passage, for_question = EMBED_LABELS.get(cfg.embed_model.split(":")[0], ("", ""))
+    label = for_passage if kind == "document" else for_question
+    texts = [label + text for text in texts]
+    local = cfg.provider == "local"
+    vectors = _embed_ollama(cfg, texts) if local else _embed_openai(cfg, texts, retry_waits, sleep)
     if len(vectors) != len(texts):
         raise ProviderError("The embedding provider returned an unexpected number of vectors.")
     for vec in vectors:
@@ -224,17 +331,24 @@ def embed_texts(cfg: ProviderConfig, texts: list[str], kind: str = "document") -
     return vectors
 
 
-def chat_completion(cfg: ProviderConfig, system: str, user: str) -> str:
-    return _chat_ollama(cfg, system, user) if cfg.provider == "local" else _chat_openai(cfg, system, user)
+def stream_chat(cfg: ProviderConfig, system: str, user: str) -> AsyncIterator[str]:
+    """The model's reply, piece by piece as it is written."""
+    return _stream_ollama(cfg, system, user) if cfg.provider == "local" else _stream_openai(cfg, system, user)
+
+
+def warm_up(cfg: ProviderConfig) -> None:
+    """Load the local model into memory, which takes up to half a minute. Not needed for a cloud AI."""
+    if cfg.provider == "local":
+        _load_ollama(cfg)
 
 
 def test_connection(cfg: ProviderConfig) -> dict:
     """Real calls against the active provider. Returns {ok, message, checks:[{name, ok, detail}]}."""
     checks: list[dict] = []
 
-    def run(name: str, fn) -> bool:
+    def run(name: str, check: Callable[[], str]) -> bool:
         try:
-            checks.append({"name": name, "ok": True, "detail": fn() or "OK"})
+            checks.append({"name": name, "ok": True, "detail": check()})
             return True
         except ProviderError as exc:
             checks.append({"name": name, "ok": False, "detail": str(exc)})
@@ -243,39 +357,38 @@ def test_connection(cfg: ProviderConfig) -> dict:
             checks.append({"name": name, "ok": False, "detail": f"Unexpected error: {exc}"})
         return False
 
-    def embed_check() -> str:
+    def service() -> str:
+        _list_ollama_models(cfg, timeout=5.0)
+        return "Local AI service is running"
+
+    def models() -> str:
+        ready, message = local_status(cfg)
+        if not ready:
+            raise ProviderError(message)
+        return "Chat and embedding models are installed"
+
+    def key() -> str:
+        _openai_headers(cfg)
+        return "API key is set"
+
+    def embedding() -> str:
         vectors = embed_texts(cfg, ["connection test"], "query")
-        return f"Embedding model works ({len(vectors[0])} dimensions)"
+        return f"{cfg.embed_model} works ({len(vectors[0])} dimensions)"
 
-    if cfg.provider == "local":
+    async def reply() -> str:
+        return "".join([piece async for piece in stream_chat(cfg, "Reply with the single word OK.", "ping")])
 
-        def service() -> str:
-            _list_ollama_models(cfg, timeout=5.0)
-            return "Local AI service is running"
+    def chat() -> str:
+        if not asyncio.run(reply()).strip():
+            raise ProviderError(f"{cfg.chat_model} sent an empty answer.")
+        return f"{cfg.chat_model} answered"
 
-        def models() -> str:
-            ready, message = local_status(cfg)
-            if not ready:
-                raise ProviderError(message)
-            return "Chat and embedding models are installed"
+    basics = [("Local AI service", service), ("Models", models)] if cfg.provider == "local" else [("API key", key)]
+    if all(run(name, check) for name, check in basics):
+        run("Embedding model", embedding)
+        run("Chat model", chat)
 
-        if run("Local AI service", service) and run("Models", models):
-            run("Test embedding", embed_check)
-    else:
-
-        def key() -> str:
-            _openai_headers(cfg)
-            return "API key is set"
-
-        def chat() -> str:
-            _chat_openai(cfg, "Reply with the single word OK.", "ping")
-            return f"Chat model '{cfg.openai_chat_model}' answered"
-
-        if run("API key", key):
-            run("Embedding model", embed_check)
-            run("Chat model", chat)
-
-    ok = bool(checks) and all(c["ok"] for c in checks)
+    ok = all(check["ok"] for check in checks)
     return {
         "ok": ok,
         "message": "Connection successful." if ok else "Connection failed. See details below.",

@@ -1,0 +1,11 @@
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "B008",   # Depends() and File() as default values are how FastAPI works
+    "RUF001", # typographic quotes and Cyrillic in strings are intended
+    "RUF002",
+    "RUF003",
+]
