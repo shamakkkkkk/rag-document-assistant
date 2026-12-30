@@ -4,7 +4,7 @@
 
 Ask questions about your own PDF and text files and see the exact sentence behind every answer. If the documents don't contain the answer, the app says so instead of guessing.
 
-<!-- After deploying, put the address here: **Live demo:** https://your-app.onrender.com -->
+**[Live demo](https://rag-document-assistant-y3sa.onrender.com)** with two sample documents. It runs on free hosting that sleeps when nobody is there, so the first visit can take about a minute.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/answer-dark.png">
@@ -71,15 +71,15 @@ flowchart TB
 docker compose exec app python -m evals.run
 ```
 
-| llama3.2, running locally | First version | Now |
-|---|---|---|
-| Right answers | 23 of 26 | 35 of 37 |
-| … that show the pages with the facts | 18 of 23 | 35 of 35 |
-| Unanswerable questions refused | 10 of 10 | 10 of 10 |
+| | First version, llama3.2 | Now, llama3.2 | Now, Gemini 3.5 Flash-Lite |
+|---|---|---|---|
+| Right answers | 23 of 26 | 35 of 37 | 37 of 37 |
+| … that show the pages with the facts | 18 of 23 | 35 of 35 | 36 of 37 |
+| Unanswerable questions refused | 10 of 10 | 10 of 10 | 10 of 10 |
 
-Between the two columns lie the checked sources, cleaner text from PDFs, another search model (embeddinggemma instead of nomic-embed-text) and other prompts. The first version was asked 36 of the 47 questions, the rest were added later. This is a small check that shows whether a change made things better or worse, not a benchmark.
+llama3.2 runs locally, Gemini was measured on the live demo. Between the first two columns lie the checked sources, cleaner text from PDFs, another search model (embeddinggemma instead of nomic-embed-text) and other prompts. The first version was asked 36 of the 47 questions, the rest were added later. This is a small check that shows whether a change made things better or worse, not a benchmark.
 
-Both misses are limits of the small model. It says that a £700 flight needs no approval although the passage sets the limit at £500, and it doesn't see that "up to 20 working days" answers whether you can work from abroad for a month.
+Both wrong answers are limits of the small model. It says that a £700 flight needs no approval although the passage sets the limit at £500, and it doesn't see that "up to 20 working days" answers whether you can work from abroad for a month. Gemini gets both right. In one answer that draws on two pages it shows only the first.
 
 ## Tests
 
@@ -98,7 +98,7 @@ The same image runs on any host with Docker. [render.yaml](render.yaml) describe
 2. Create a key on [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
 3. On [render.com](https://render.com) choose **New → Blueprint**, select this repository, paste both values and press **Deploy Blueprint**.
 
-Demo mode is switched on there: visitors see only their own files, settings are locked, requests are limited, and files are deleted after 7 days. The documents offered on the first page come from [backend/samples](backend/samples), where you can add your own.
+Demo mode is switched on there: visitors see only their own files, settings are locked, requests are limited per visitor and per day, and files are deleted after 7 days. The documents offered on the first page come from [backend/samples](backend/samples), where you can add your own.
 
 - A free Render service sleeps after 15 minutes without visitors. The next visit takes about a minute.
 - On Gemini's free tier Google may use the texts to improve its products. Its [terms](https://ai.google.dev/gemini-api/terms) also require a paid plan for apps offered to users in the EEA, Switzerland or the UK. Any other OpenAI-compatible service can be entered in `render.yaml` instead.
