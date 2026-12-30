@@ -1,323 +1,156 @@
 # Document Assistant
 
-**Ask questions about your own PDF and TXT files and get answers grounded in them, with the exact source passages shown.** If the answer isn't in your documents, the app says so instead of making something up.
+[![CI](https://github.com/shamakkkkkk/rag-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/shamakkkkkk/rag-assistant/actions/workflows/ci.yml)
 
-It runs with a single command, works fully offline with a built-in local AI, or can use OpenAI if you prefer.
+Ask questions about your own PDF and text files and see the exact sentence behind every answer. If the documents don't contain the answer, the app says so instead of guessing.
 
-**Stack:** Python · FastAPI · PostgreSQL + pgvector · React (Vite) · Ollama · OpenAI API · Docker Compose
+<!-- After deploying, put the address here: **Live demo:** https://your-app.onrender.com -->
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/answer-dark.png">
+  <img src="docs/answer.png" alt="An answer with numbered sources. The sentences it is based on are highlighted in the document passages next to it.">
+</picture>
 
-## Contents
+- **Checked sources.** Every number in an answer leads to a passage with the supporting sentence highlighted. The app verifies these links itself and doesn't rely on what the model claims.
+- **Private if you want.** With the local model nothing leaves your computer. OpenAI, Google Gemini or any other OpenAI-compatible API can be used instead.
+- **Any language.** Ask in Russian about an English handbook and get the answer in Russian.
+- **Ready for visitors.** A demo mode gives every browser its own private library, so the app can be put online without accounts.
 
-- [Highlights](#highlights)
-- [Quick start](#quick-start)
-- [Try it in two minutes](#try-it-in-two-minutes)
-- [How it works](#how-it-works)
-- [Local AI or OpenAI](#local-ai-or-openai)
-- [Configuration](#configuration)
-- [API](#api)
-- [Testing](#testing)
-- [Deployment](#deployment)
-- [Troubleshooting](#troubleshooting)
-- [Limitations and security](#limitations-and-security)
-- [Project structure](#project-structure)
+Built with FastAPI, PostgreSQL + pgvector and React, without an LLM framework.
 
----
+## Run it
 
-## Highlights
-
-- **Grounded answers with sources.** Every answer shows the passages it came from: file name, page and text.
-- **Honest "not found".** Two independent checks stop the app from guessing when your documents don't contain the answer.
-- **Two interchangeable AI backends.** A local model that never leaves your machine, or OpenAI. Switch in the Settings page.
-- **Zero manual setup.** `docker compose up --build` starts the database, the local AI, the API and the web app. The local models download themselves, with live progress in the UI.
-- **Your data persists.** Documents and their search index survive restarts.
-- **Tested.** Unit tests for the core logic and API tests against a real PostgreSQL with pgvector.
-
-## Quick start
-
-**You need:** [Docker](https://docs.docker.com/get-docker/) with Compose v2, about 6 GB of free RAM and 4 GB of free disk space. Nothing else.
+You need [Docker](https://docs.docker.com/get-docker/) with 5 GB of memory for the local model.
 
 ```bash
-cp .env.example .env      # optional, the defaults work
+git clone https://github.com/shamakkkkkk/rag-assistant.git
+cd rag-assistant
 docker compose up --build
 ```
 
-Then open **http://localhost:3000**.
+Open <http://localhost:3000> and pick one of the two sample documents. On the first start the app downloads its models (2.6 GB) and shows the progress in the sidebar.
 
-> **First start:** the local AI models (about 2.3 GB) download automatically in the background. You don't need to run anything. The app opens right away, and Settings shows progress such as *"Downloading the local AI model llama3.2 (42%)…"* until it says *"Local AI is ready."* This happens once; later starts are instant. If the connection drops, it retries on its own.
-
-Useful commands:
-
-| Task | Command |
-|---|---|
-| Stop | `docker compose down` |
-| Start again | `docker compose up` |
-| Watch logs | `docker compose logs -f backend` |
-| Delete everything (documents and models) | `docker compose down -v` |
-
-API documentation (Swagger) is available at http://localhost:8000/docs.
-
-## Try it in two minutes
-
-1. Open **Settings** and wait for *"Local AI is ready."* Press **Save and test connection** to see four green checks.
-2. Open **Documents** and upload a PDF with selectable text (a CV, a paper, a manual). Wait for the badge to turn **Ready**.
-3. Open **Chat** and ask something the document answers. The answer appears with the source passage below it.
-4. Ask something the document does **not** cover. You get *"Not found in your documents"*, not an invented answer.
-5. Delete the document in **Documents**. Its search data is removed with it.
+No configuration is needed. Everything that can be changed is described in [.env.example](.env.example), for example how to use the graphics chip on a Mac, which makes answers several times faster. The API documentation is at <http://localhost:3000/docs>.
 
 ## How it works
 
 ```mermaid
-flowchart LR
-  subgraph Indexing
-    A["Upload PDF or TXT"] --> B["Extract text"] --> C["Split into chunks"] --> D["Create embeddings"] --> E[("PostgreSQL + pgvector")]
+flowchart TB
+  subgraph reading [Reading a file]
+    direction LR
+    A[PDF or TXT] --> B[Text per page] --> C[Passages of about<br>1,000 characters] --> D[Vectors]
   end
-  subgraph Asking
-    Q["Question"] --> QE["Embed the question"] --> S["Find the 5 most similar chunks"] --> G{"Similar enough?"}
-    G -- "no" --> NF["Not found"]
-    G -- "yes" --> L["LLM sees only those passages"] --> R{"Says NOT_FOUND?"}
-    R -- "yes" --> NF
-    R -- "no" --> ANS["Answer + source passages"]
+  subgraph answering [Answering a question]
+    direction LR
+    Q[Follow-up made<br>self-contained] --> S[Five closest<br>passages] --> M[Language<br>model] --> V[Sources checked,<br>sentences marked]
   end
-  E --- S
+  reading --> P[(PostgreSQL + pgvector)] --> answering
 ```
 
-**Indexing.** Text is extracted with `pypdf` (PDF pages keep their numbers) and split into overlapping chunks of about 1,000 characters, cut at paragraph or sentence boundaries where possible. Each chunk is turned into a 768-dimension vector and stored in PostgreSQL with pgvector. Processing runs in the background, and the document moves from *Processing* to *Ready* or *Failed* (with the reason shown).
+1. **Reading.** Text is extracted page by page and cut at sentence ends into overlapping passages. An embedding model turns each one into a vector.
+2. **Searching.** A follow-up such as "and abroad?" is first rewritten so that it makes sense on its own. Then the five closest passages are fetched. If none is similar enough, the answer is "not in your documents" and the language model isn't even asked.
+3. **Answering.** The model sees only these passages and must reply `NOT_FOUND` if they don't help. Its answer is streamed to the browser word by word, while the app checks and numbers the sources.
 
-**Asking.** The question is embedded the same way and compared with every stored chunk by cosine similarity. Then two gates protect against made-up answers:
+## Decisions worth explaining
 
-1. **Similarity gate.** If no chunk is similar enough, the language model is never called.
-2. **Model gate.** The model receives only the matching passages and a strict instruction: answer only from them, otherwise reply `NOT_FOUND`.
+**Sources are verified, not trusted.** Small models write correct answers but often put the wrong passage number behind them, or a single number behind facts from several pages. In the first version of this app, 5 of 23 correct answers pointed to a page without the fact. Now the model's number is only a hint: the app compares the words and numbers of every sentence with the passages, and the passage that shares the rare ones wins. The same comparison finds the sentences to highlight. It is plain text logic, so it costs nothing and is easy to test. See [citations.py](backend/app/services/citations.py).
 
-The model tags the passages it used. The app uses those tags only to decide which sources to show, and removes them from the displayed answer. If a model replies with tags and no text, the question is retried once and then reported as not found.
+**The database is the job queue.** An upload first stores all passages without vectors, then a background worker fills them in batch by batch. After a crash, a rate limit or a change of model the job just continues with the passages that have no vector yet. No Redis or Celery is needed for that. See [ingestion.py](backend/app/services/ingestion.py).
 
-### Architecture
+**Waiting for the model blocks nobody.** A local model can take a minute to answer. Meanwhile the request holds neither a thread nor a database connection. Pressing Stop or closing the page cancels it all the way down to the model, which is then free for the next question. See [rag.py](backend/app/services/rag.py).
 
-```
-Browser ──► frontend (nginx, :3000) ──/api──► backend (FastAPI)
-                                               ├──► db      PostgreSQL + pgvector
-                                               ├──► ollama  local AI (default)
-                                               └──► OpenAI API (optional)
-```
+**Every embedding model has its own similarity limit.** Unrelated questions score up to 0.49 with one model and 0.11 with another, so one threshold for all can't work. The limits are measured, see [config.py](backend/app/config.py).
 
-### Design decisions
+**Document text is untrusted.** A file can contain instructions for the model. Answers therefore never load images: a picture address is an easy way to smuggle document text out to a stranger's server.
 
-- **pgvector instead of a separate vector database.** Documents, chunks, settings and vectors live in one PostgreSQL, so deleting a document removes its vectors in the same transaction, and there is one thing to back up.
-- **Exact search, no approximate index.** For thousands of chunks an exact scan is fast and never misses a result. An index would only matter at a much larger scale.
-- **Documents remember how they were indexed.** Vectors from different embedding models can't be compared, so a document is searchable only with the provider that indexed it. This is shown in the UI instead of silently returning bad results.
-- **Automatic model download inside the backend.** A small background task pulls missing models through Ollama's HTTP API, retries on failure, and reports progress. There is no manual `ollama pull`.
-- **Local AI is intentionally not configurable.** The model choice is fixed and managed, so there is nothing for a user to misconfigure.
-- **The API key never reaches the browser.** The key is accepted once, stored server-side, and only a masked form is ever returned.
+## Answer quality
 
-## Local AI or OpenAI
-
-| | Local AI (default) | OpenAI |
-|---|---|---|
-| Privacy | Documents never leave your machine | Document text is sent to the OpenAI API |
-| Cost | Free | Billed by OpenAI per use |
-| Setup | None | API key |
-| Speed | Depends on your hardware (CPU by default) | Fast |
-| Models | `llama3.2` (answers), `nomic-embed-text` (search) | `gpt-4o-mini` and `text-embedding-3-small` by default, selectable |
-| Answer quality | Good for simple questions; follows "answer only from the text" less strictly | Generally stronger |
-
-**Using OpenAI:** open **Settings → OpenAI**, paste your API key (create one at https://platform.openai.com/api-keys), choose models and press **Save and test connection**. Alternatively set `OPENAI_API_KEY` in `.env`.
-
-**Switching providers:** documents are searchable only with the provider that indexed them, so upload your documents again after switching.
-
-## Configuration
-
-Everything is optional. Copy `.env.example` to `.env` to change anything.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `POSTGRES_PASSWORD` | `rag` | Database password (letters and digits only) |
-| `OPENAI_API_KEY` | empty | OpenAI key (can also be entered in the UI) |
-| `DEFAULT_PROVIDER` | `local` | Provider on first start: `local` or `openai` |
-| `LOCAL_AI_ENABLED` | `1` | Set to `0` on hosted deployments without the local AI: hides "Local AI" and skips model downloads |
-| `DATABASE_URL` | set by Compose | PostgreSQL URL (`postgres://` and `postgresql://` forms are accepted) |
-| `CORS_ORIGINS` | empty | Frontend origins allowed to call the API from another domain, comma-separated (only if the frontend is hosted separately) |
-| `VITE_API_URL` | empty | Frontend build variable: API URL when the frontend is hosted separately (not needed on Render or Docker Compose) |
-| `MIN_SIMILARITY_LOCAL` | `0.40` | Minimum similarity for the local AI |
-| `MIN_SIMILARITY_OPENAI` | `0.22` | Minimum similarity for OpenAI |
-| `TOP_K` | `5` | Passages given to the model per question |
-
-The similarity thresholds are tuned heuristics. If good questions return *not found*, lower the value; if unrelated questions get answers, raise it.
-
-## API
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `GET` | `/api/documents` | List documents with status |
-| `POST` | `/api/documents` | Upload a PDF or TXT (up to 20 MB) |
-| `DELETE` | `/api/documents/{id}` | Delete a document and its vectors |
-| `POST` | `/api/chat` | Ask a question, returns answer and sources |
-| `GET` / `PUT` | `/api/settings` | Read or change provider settings |
-| `POST` | `/api/settings/test` | Test the selected provider with real requests |
-| `GET` | `/api/settings/local-status` | Local AI readiness and download progress |
-| `GET` | `/api/stats` | Counts and provider status |
-| `GET` | `/api/health` | Health check |
-
-`POST /api/chat` returns `status` (`answered`, `not_found` or `no_documents`), `answer` and `sources` (file, page, text). Full interactive docs: http://localhost:8000/docs.
-
-## Testing
-
-Backend unit tests plus API tests against a real PostgreSQL with pgvector. The AI providers are replaced by deterministic fakes, so no models or API keys are needed:
+`evals/` contains 47 questions about the two sample documents: direct ones, follow-ups, questions in other languages, some that need two pages and ten that the documents can't answer. They run through the same code as the app, which takes 5 minutes with a graphics chip and about half an hour without:
 
 ```bash
-docker compose run --rm \
-  -e TEST_DATABASE_URL=postgresql+psycopg2://rag:rag@db:5432/rag_test \
-  backend pytest -q
+docker compose exec app python -m evals.run
 ```
 
-This uses a separate `rag_test` database, so your data is untouched. If you changed `POSTGRES_PASSWORD`, use it in the URL. Without `TEST_DATABASE_URL` the database tests are skipped and only unit tests run.
-
-Frontend tests (needs Docker only):
-
-```bash
-docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine \
-  sh -c "npm install --no-audit --no-fund && npm test"
-```
-
-## Deployment
-
-Two ways, depending on whether you want the local AI.
-
-| | **A. Free hosting (Render + Neon + Gemini)** | **B. One server with Docker** |
+| llama3.2, running locally | First version | Now |
 |---|---|---|
-| Best for | Portfolio demo, no server to manage, $0 | Local AI, full control |
-| AI | Google Gemini free tier (or OpenAI) | Local AI or OpenAI |
-| Cost | Free, no time limit (see caveats) | A VPS (8 GB RAM for the local AI) |
+| Right answers | 23 of 26 | 35 of 37 |
+| … that show the pages with the facts | 18 of 23 | 35 of 35 |
+| Unanswerable questions refused | 10 of 10 | 10 of 10 |
 
-### A. Free hosting: Render + Neon + Gemini
+Between the two columns lie the checked sources, cleaner text from PDFs, another search model (embeddinggemma instead of nomic-embed-text) and other prompts. The first version was asked 36 of the 47 questions, the rest were added later. This is a small check that shows whether a change made things better or worse, not a benchmark.
 
-Three free services, none of which expires:
+Both misses are limits of the small model. It says that a £700 flight needs no approval although the passage sets the limit at £500, and it doesn't see that "up to 20 working days" answers whether you can work from abroad for a month.
 
-- **Render** runs the web app and the API as **one free web service** (the `Dockerfile` in the repository root builds the React app and serves it from the API, so there is one URL).
-- **Neon** hosts PostgreSQL with pgvector. Render's own free database is deleted after 30 days, so it is not used.
-- **Google Gemini** answers questions and builds the search index through its OpenAI-compatible API, on the free tier. The local AI cannot run on free hosting.
-
-**1. Database (Neon, 2 minutes)**
-
-1. Sign up at [neon.com](https://neon.com) and create a project (pick the region closest to your Render region, e.g. *Frankfurt* or *US East*).
-2. On the project dashboard press **Connect** and copy the connection string. It looks like `postgresql://user:password@ep-....neon.tech/neondb?sslmode=require`.
-
-The app enables pgvector and creates its tables on the first start.
-
-**2. AI key (Gemini, 1 minute)**
-
-Open [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and press **Create API key**. No card is needed for the free tier.
-
-**3. Web app (Render, 5 minutes)**
-
-1. Push the project to a GitHub repository.
-2. In Render: **New → Blueprint**, select the repository.
-3. Render reads `render.yaml` and asks for two values: `DATABASE_URL` (the Neon string) and `OPENAI_API_KEY` (the Gemini key).
-4. Click **Apply**. The first build takes several minutes.
-5. Open the service URL (`https://rag-assistant-….onrender.com`), go to **Settings** and press **Save and test connection**.
-
-The Blueprint points the app at Gemini with `OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai`, chat model `gemini-flash-latest` and embedding model `gemini-embedding-001`. Gemini returns 3072-dimension vectors; the app keeps the first 768 and re-normalizes them, which this model is designed for. If Google renames the chat model, change it in **Settings** (the list of names is at [ai.google.dev/gemini-api/docs/models](https://ai.google.dev/gemini-api/docs/models)).
-
-*Prefer OpenAI? Delete `OPENAI_BASE_URL`, `OPENAI_CHAT_MODEL` and `OPENAI_EMBED_MODEL` from `render.yaml` and paste an OpenAI key. OpenAI is paid. Switching the embedding provider later means re-uploading the documents, because the old index was built with the other model.*
-
-**Things to know about the free tiers**
-
-- **Cold starts.** A free Render service sleeps after 15 minutes without traffic and takes about a minute to wake up. Open the URL a minute before a demo. Neon also pauses an idle database and wakes it in about a second.
-- **Limits.** Neon's free plan gives about 0.5 to 1 GB per project, plenty for hundreds of documents. Gemini's free tier has per-minute and per-day request limits; large PDFs may hit them, and on the free tier Google may use the requests to improve its products, so don't upload private documents.
-- **Anyone with the link can use the app.** There is no login, so uploads, deletions and your AI quota are open to whoever finds the URL. Share the link only with people you trust.
-- **Free plans change.** Check the current limits on the Render, Neon and Gemini pricing pages.
-
-*Hosting the frontend separately (for example on Vercel) also works: set the build variable `VITE_API_URL` to the API URL and `CORS_ORIGINS` on the API to the frontend URL. You don't need this with the setup above.*
-
-### B. One server with Docker
-
-For the local AI, or if you want everything on one machine. You need a Linux server with Docker (for the local AI: at least 8 GB RAM and 10 GB disk).
+## Tests
 
 ```bash
-curl -fsSL https://get.docker.com | sh          # install Docker (Ubuntu)
-git clone <your-repository-url> && cd <repository-folder>
-cp .env.example .env                            # set a new POSTGRES_PASSWORD
-docker compose up -d --build
+docker compose run --rm tests                             # backend, with a real PostgreSQL
+cd frontend && npm ci && npm run lint && npm test         # frontend
 ```
 
-For an OpenAI-only server, also set `OPENAI_API_KEY` and `LOCAL_AI_ENABLED=0` in `.env`, and start without the local AI: `docker compose up -d --build db backend frontend`.
+The tests replace the AI with a predictable fake, so they need no model and no key. [CI](.github/workflows/ci.yml) runs all of them for every push, builds the image and checks that it starts.
 
-The app has no login, so do not expose it directly. In `docker-compose.yml` change the frontend port to `"127.0.0.1:3000:80"` and put a reverse proxy with a password and HTTPS in front, for example [Caddy](https://caddyserver.com/docs/install). Point a DNS `A` record to the server, create a hash with `caddy hash-password` and use this `Caddyfile`:
+## Put it online for free
 
-```
-rag.example.com {
-    basic_auth {
-        admin <paste-the-hash-here>
-    }
-    reverse_proxy 127.0.0.1:3000
-}
-```
+The same image runs on any host with Docker. [render.yaml](render.yaml) describes a setup without monthly costs: Render runs the app, Neon the database, and Google Gemini is the AI.
 
-Update and back up:
+1. Create a project on [neon.com](https://neon.com) in the region *AWS Europe (Frankfurt)* and copy its connection string.
+2. Create a key on [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+3. On [render.com](https://render.com) choose **New → Blueprint**, select this repository, paste both values and press **Apply**.
 
-```bash
-git pull && docker compose up -d --build                        # update
-docker compose exec db pg_dump -U rag rag > backup.sql          # back up
-docker compose exec -T db psql -U rag rag < backup.sql          # restore
-```
+Demo mode is switched on there: visitors see only their own files, settings are locked, requests are limited, and files are deleted after 7 days. The documents offered on the first page come from [backend/samples](backend/samples), where you can add your own.
 
-## Troubleshooting
+- A free Render service sleeps after 15 minutes without visitors. The next visit takes about a minute.
+- On Gemini's free tier Google may use the texts to improve its products. Its [terms](https://ai.google.dev/gemini-api/terms) also require a paid plan for apps offered to users in the EEA, Switzerland or the UK. Any other OpenAI-compatible service can be entered in `render.yaml` instead.
 
-| Symptom | What to do |
+## If something doesn't work
+
+| Problem | Solution |
 |---|---|
-| Uploads or chat say *"models are downloading"* | Wait. The first start downloads about 2.3 GB; progress is shown in Settings. |
-| Download seems stuck | Check the internet connection. It retries every 10 seconds. See `docker compose logs backend`. |
-| A document shows **Failed** | The reason is shown under its name. Scanned PDFs have no text and are not supported (no OCR). |
-| Real questions answer *not found* | Lower `MIN_SIMILARITY_LOCAL` (or `_OPENAI`) in `.env`, then `docker compose up -d`. Be specific in the question. |
-| OpenAI test fails with 401 | The API key is wrong or expired. Enter it again in Settings. |
-| OpenAI test fails with 429 | The account is out of quota or rate-limited. |
-| Port 3000 is already in use | Change `"3000:80"` in `docker-compose.yml`, for example to `"3100:80"`. |
-| Local answers are very slow | The model runs on CPU. Give Docker more memory and CPUs, or use OpenAI. |
-| Documents don't appear in answers after switching provider | Upload them again; each document is searchable only with the provider that indexed it. |
-| Render build or start fails | Open the service **Logs** in Render. Check that `DATABASE_URL` is set and that the service and database are in the same region. |
-| First request after a pause is very slow (Render free) | The free service is waking up (about a minute). Try again. |
-| Start from scratch | `docker compose down -v` (deletes documents and models). |
+| The download of the models stops | It continues by itself. The reason is in `docker compose logs app`. |
+| The local AI runs out of memory | Give Docker more memory (Docker Desktop: *Settings → Resources*), or use a cloud AI. |
+| Answers are slow | In Docker the local model runs on the processor. On an M1 an answer takes 10 to 40 seconds. [.env.example](.env.example) shows how to use the graphics chip of a Mac, then it takes 5. |
+| Port 3000 is in use | Change `127.0.0.1:3000:8000` in `docker-compose.yml`, for example to `127.0.0.1:3100:8000`. |
+| Start from scratch | `docker compose down -v` deletes all documents, settings and models. |
 
-## Limitations and security
+## Limits
 
-**Limitations**
+- The default local model has 3 billion parameters. It finds and quotes facts reliably but is weak at comparing numbers. The highlighted sentence makes such mistakes easy to spot. A bigger one can be set with `OLLAMA_CHAT_MODEL`.
+- Scanned PDFs need a text layer, there is no OCR.
+- There are no user accounts. On your computer there is one library, and the port is only open to the computer itself.
+- An API key entered in the app is stored unencrypted in its database. The API never returns it. Use `.env` if you prefer to keep it out of there.
+- Search compares the question with every passage. That is exact and takes 0.06 seconds for 20,000 passages (about 6,000 pages). A much larger library would need an index (HNSW).
 
-- Text-based PDFs and TXT files only. Scanned or image-only PDFs have no extractable text and fail with a clear message; there is no OCR. Tables and multi-column layouts are read as plain text.
-- Each question is answered on its own. There is no conversation memory, and chats aren't saved.
-- Answers are not streamed. Speed and quality of the local AI depend on your hardware.
-- Embeddings are fixed at 768 dimensions. Documents are searchable only with the provider that indexed them.
-- Exact vector search is ideal for thousands of chunks, not millions.
-- Processing runs inside the API process. A restart during processing marks that document as failed; upload it again.
-- No evaluation dashboard in this version.
+## Development
 
-**Security**
+With [Ollama](https://ollama.com), Python 3.12 and Node 24 installed:
 
-- **There is no user authentication.** The app is built for a single user. Never expose it to the internet without a password in front of it (see [Deployment](#deployment)).
-- An OpenAI key entered in the UI is stored **unencrypted** in the app's database and is never returned by the API. Prefer `.env` or a secrets manager if that matters to you. `.env` is excluded from version control.
-- The database and the local AI are reachable only inside the Docker network. The API is published on `127.0.0.1` only.
+```bash
+docker run -d --name rag-dev-db -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=rag -e POSTGRES_PASSWORD=rag pgvector/pgvector:pg16
 
-## Project structure
+cd backend
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+OLLAMA_BASE_URL=http://localhost:11434 .venv/bin/uvicorn app.main:app --reload
+
+cd frontend                                               # in a second terminal
+npm ci && npm run dev                                     # http://localhost:5173
+```
+
+## Project layout
 
 ```
-docker-compose.yml          db (pgvector) + ollama + backend + frontend
-.env.example                optional settings
-Dockerfile                  single-image build for hosting (React app served by the API)
-render.yaml                 Render Blueprint: web service + PostgreSQL
 backend/
   app/
-    main.py                 startup: database, tables, model downloader
-    models.py               Document, Chunk (vector 768), Setting
-    routers/                documents, chat, settings, stats
-    services/
-      extraction.py         PDF / TXT text extraction
-      chunking.py           overlapping chunks
-      providers.py          Ollama and OpenAI (embeddings, chat, connection tests)
-      model_manager.py      automatic local model download
-      ingestion.py          background indexing job
-      rag_core.py           prompt, "not found" logic, source selection (pure, unit-tested)
-      rag.py                vector search in PostgreSQL
-  tests/                    unit tests and API tests
-frontend/
-  src/pages/                Dashboard, Documents, Chat, Settings
-  nginx.conf                serves the app and proxies /api to the backend
+    routers/        HTTP endpoints
+    services/       reading files, indexing, search, answers, citations, AI providers
+  migrations/       database schema (Alembic)
+  evals/            answer quality with the real model
+  samples/          the two sample documents
+  tests/
+frontend/src/
+  pages/            home, conversation, documents, settings
+  components/
+  chats.js          conversations, kept in the browser
+  library.js        documents, uploads and server status
 ```
