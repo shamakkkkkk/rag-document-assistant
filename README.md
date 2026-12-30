@@ -96,7 +96,7 @@ The same image runs on any host with Docker. [render.yaml](render.yaml) describe
 
 1. Create a project on [neon.com](https://neon.com) in the region *AWS Europe (Frankfurt)* and copy its connection string.
 2. Create a key on [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
-3. On [render.com](https://render.com) choose **New → Blueprint**, select this repository, paste both values and press **Apply**.
+3. On [render.com](https://render.com) choose **New → Blueprint**, select this repository, paste both values and press **Deploy Blueprint**.
 
 Demo mode is switched on there: visitors see only their own files, settings are locked, requests are limited, and files are deleted after 7 days. The documents offered on the first page come from [backend/samples](backend/samples), where you can add your own.
 

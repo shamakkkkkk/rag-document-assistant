@@ -20,7 +20,7 @@ services:
       - key: OPENAI_BASE_URL
         value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: OPENAI_CHAT_MODEL
-        value: gemini-flash-latest
+        value: gemini-3.5-flash-lite   # more free requests per day than the bigger Flash models
       - key: OPENAI_EMBED_MODEL
         value: gemini-embedding-001
       - key: DEFAULT_PROVIDER
