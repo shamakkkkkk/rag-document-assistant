@@ -114,4 +114,3 @@ class StatsOut(BaseModel):
     max_upload_mb: int
     demo: bool
     demo_keep_days: int
-    source_url: str

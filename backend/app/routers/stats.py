@@ -43,7 +43,6 @@ def stats(db: Session = Depends(get_db), workspace: str = Depends(get_workspace)
         max_upload_mb=config.MAX_UPLOAD_MB,
         demo=config.DEMO_MODE,
         demo_keep_days=config.DEMO_KEEP_DAYS,
-        source_url=config.SOURCE_URL,
     )
 
 

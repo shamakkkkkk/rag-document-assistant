@@ -98,11 +98,6 @@ export default function Sidebar({ route, open, onClose }) {
         )}
         <div className="sidebar-foot">
           {stats && <AiStatus stats={stats} />}
-          {stats?.source_url && (
-            <a href={stats.source_url} target="_blank" rel="noreferrer">
-              Source code
-            </a>
-          )}
         </div>
       </aside>
     </>

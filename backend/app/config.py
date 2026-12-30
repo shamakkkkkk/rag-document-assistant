@@ -91,10 +91,6 @@ DEMO_UPLOADS_PER_DAY = int(_env("DEMO_UPLOADS_PER_DAY", "100"))
 # visitors can send that one themselves. Render is behind Cloudflare, which refuses forged values.
 CLIENT_IP_HEADER = _env("CLIENT_IP_HEADER", "CF-Connecting-IP" if _env("RENDER") else "")
 
-# Address of the source code, linked in the sidebar. Render tells which GitHub repository it has built.
-_repository = _env("RENDER_GIT_REPO_SLUG")
-SOURCE_URL = _env("SOURCE_URL", f"https://github.com/{_repository}" if _repository else "")
-
 # Defaults for the settings the user may change in the UI (stored in the database).
 DEFAULT_SETTINGS = {
     "provider": _env("DEFAULT_PROVIDER", "local"),

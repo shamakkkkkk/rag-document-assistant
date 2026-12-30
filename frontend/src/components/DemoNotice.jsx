@@ -6,8 +6,8 @@ export default function DemoNotice() {
   if (!stats?.demo) return null
   return (
     <p className="hint">
-      This is a public demo. Your files are visible only in this browser and are deleted after {stats.demo_keep_days}{' '}
-      days. Their text is sent to {stats.provider_name}, so don’t upload anything private.
+      This is a public demo. Other visitors can’t see your files, and they are deleted after {stats.demo_keep_days}{' '}
+      days. {stats.provider_name} processes the text, so please don’t upload anything confidential.
     </p>
   )
 }
