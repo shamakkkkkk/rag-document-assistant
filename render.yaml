@@ -1,22 +1,22 @@
-# Render Blueprint: free, long-lived hosting.
-#   - Web app + API: one free Render web service (this file).
-#   - Database: a free Neon PostgreSQL (neon.com). Unlike Render's free database it is not deleted after 30 days.
-#   - AI: Google Gemini's free tier through its OpenAI-compatible API (key from aistudio.google.com).
-# Render dashboard -> New -> Blueprint -> select this repository -> paste DATABASE_URL and OPENAI_API_KEY -> Apply.
-# To use OpenAI instead: delete OPENAI_BASE_URL, OPENAI_CHAT_MODEL and OPENAI_EMBED_MODEL below and paste an OpenAI key.
+# Free hosting on Render, see "Put it online for free" in the README.
+#   App:      a free Render web service, described in this file
+#   Database: a free Neon project (neon.com). Render's own free database is deleted after 30 days.
+#   AI:       Google Gemini through its OpenAI-compatible API (key from aistudio.google.com)
+# To use OpenAI instead, delete the three OPENAI_ values below and enter an OpenAI key.
 services:
   - type: web
     name: rag-assistant
     runtime: docker
     plan: free
+    region: frankfurt          # create the Neon project in the same region
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
-        sync: false            # Neon connection string (postgresql://...neon.tech/...?sslmode=require)
+        sync: false            # the connection string from Neon
       - key: OPENAI_API_KEY
-        sync: false            # Gemini API key (or an OpenAI key, see above)
+        sync: false            # the key from Google AI Studio
       - key: OPENAI_BASE_URL
         value: https://generativelanguage.googleapis.com/v1beta/openai
       - key: OPENAI_CHAT_MODEL
@@ -26,4 +26,8 @@ services:
       - key: DEFAULT_PROVIDER
         value: openai
       - key: LOCAL_AI_ENABLED
-        value: "0"             # the local AI cannot run on Render's free tier
+        value: "0"             # Ollama doesn't fit into a free instance
+      - key: DEMO_MODE
+        value: "1"             # strangers can open it: private libraries, limits, locked settings
+      - key: MAX_UPLOAD_MB
+        value: "10"            # a free instance has 512 MB of memory
