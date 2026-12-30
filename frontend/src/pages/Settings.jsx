@@ -1,166 +1,241 @@
+import { Check, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
+import { chats, removeAllChats } from '../chats.js'
+import Confirm from '../components/Confirm.jsx'
+import DemoNotice from '../components/DemoNotice.jsx'
+import { refresh } from '../library.js'
+import { useStore } from '../store.js'
+import { savedTheme, setTheme } from '../theme.js'
+import { count } from '../utils.js'
 
-const OPENAI_CHAT_MODELS = ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'gemini-flash-latest']
-const OPENAI_EMBED_MODELS = ['text-embedding-3-small', 'text-embedding-3-large', 'gemini-embedding-001']
+const KEY_SOURCE = { ui: 'saved here', env: 'set on the server' }
 
-export default function Settings() {
-  const [form, setForm] = useState(null)
-  const [meta, setMeta] = useState(null)
-  const [local, setLocal] = useState(null)
-  const [localStatus, setLocalStatus] = useState(null)
-  const [apiKey, setApiKey] = useState('')
+function AiForm({ saved, onSaved }) {
+  const [form, setForm] = useState({
+    provider: saved.provider,
+    openai_chat_model: saved.openai_chat_model,
+    openai_embed_model: saved.openai_embed_model,
+    openai_api_key: '',
+  })
+  const [step, setStep] = useState('') // '' | saving | testing
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
-  const [busy, setBusy] = useState('')
   const [result, setResult] = useState(null)
+  const cloud = form.provider === 'openai'
+  const field = (name) => ({
+    value: form[name],
+    onChange: (event) => setForm({ ...form, [name]: event.target.value }),
+  })
 
-  function apply(s) {
-    setForm({ provider: s.provider, openai_chat_model: s.openai_chat_model, openai_embed_model: s.openai_embed_model })
-    setLocal({ chat: s.local_chat_model, embed: s.local_embed_model, enabled: s.local_ai_enabled })
-    setMeta({ set: s.openai_api_key_set, masked: s.openai_api_key_masked, source: s.openai_api_key_source })
-  }
-
-  useEffect(() => {
-    api.settings().then(apply).catch((e) => setError(e.message))
-    api.localStatus().then(setLocalStatus).catch(() => setLocalStatus(null))
-  }, [])
-
-  const provider = form ? form.provider : null
-  const localReady = localStatus ? localStatus.ready : false
-  useEffect(() => {
-    if (provider !== 'local' || localReady) return undefined
-    const timer = setInterval(() => {
-      api.localStatus().then(setLocalStatus).catch(() => {})
-    }, 3000)
-    return () => clearInterval(timer)
-  }, [provider, localReady])
-
-  if (!form) return error ? <div className="notice notice-error" role="alert">{error}</div> : <p className="muted">Loading…</p>
-
-  const set = (key) => (e) => { setForm({ ...form, [key]: e.target.value }); setSaved(false) }
-
-  async function save(extra = {}) {
-    const payload = { ...form, ...extra }
-    if (apiKey.trim()) payload.openai_api_key = apiKey.trim()
-    const s = await api.saveSettings(payload)
-    apply(s)
-    setApiKey('')
-    return s
-  }
-
-  async function onSave(e) {
-    e.preventDefault()
-    setBusy('save'); setError(''); setSaved(false)
+  async function save(changes) {
+    setError('')
+    setResult(null)
     try {
-      await save()
-      setSaved(true)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy('')
-    }
-  }
-
-  async function onTest() {
-    setBusy('test'); setError(''); setResult(null); setSaved(false)
-    try {
-      await save()
+      setStep('saving')
+      onSaved(await api.saveSettings(changes))
+      setForm((current) => ({ ...current, openai_api_key: '' }))
+      setStep('testing')
       setResult(await api.testSettings())
-      api.localStatus().then(setLocalStatus).catch(() => {})
-    } catch (err) {
-      setError(err.message)
+    } catch (problem) {
+      setError(problem.message)
     } finally {
-      setBusy('')
+      setStep('')
+      refresh()
     }
   }
-
-  async function onClearKey() {
-    setBusy('clear'); setError('')
-    try {
-      await save({ clear_openai_api_key: true })
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setBusy('')
-    }
-  }
-
-  const keyPlaceholder = meta.set
-    ? `Saved key ${meta.masked}${meta.source === 'env' ? ' (from environment)' : ''}. Type to replace.`
-    : 'sk-…'
 
   return (
-    <div>
-      <h1>Settings</h1>
-      <form onSubmit={onSave} className="form">
-        <fieldset className="choice">
-          <legend>Model provider</legend>
-          {local.enabled && (
-          <label className={`choice-item${form.provider === 'local' ? ' selected' : ''}`}>
-            <input type="radio" name="provider" value="local" checked={form.provider === 'local'} onChange={set('provider')} />
-            <span><strong>Local AI</strong><br /><span className="muted">Runs on this computer. Your documents never leave it.</span></span>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        save(form)
+      }}
+    >
+      <fieldset disabled={step !== ''}>
+        <legend>AI that reads and answers</legend>
+        <label className="choice">
+          <input
+            type="radio"
+            name="provider"
+            value="local"
+            checked={!cloud}
+            disabled={!saved.local_ai_enabled}
+            onChange={() => setForm({ ...form, provider: 'local' })}
+          />
+          <span>
+            <strong>On this computer</strong>
+            {saved.local_ai_enabled
+              ? 'Free, works offline, and nothing leaves the machine. Needs about 5 GB of memory.'
+              : 'Not available on this server.'}
+          </span>
+        </label>
+        <label className="choice">
+          <input
+            type="radio"
+            name="provider"
+            value="openai"
+            checked={cloud}
+            onChange={() => setForm({ ...form, provider: 'openai' })}
+          />
+          <span>
+            <strong>{saved.cloud_name}</strong>
+            Usually faster and more accurate. Your documents and questions are sent to {saved.cloud_name}.
+          </span>
+        </label>
+      </fieldset>
+      {cloud ? (
+        <fieldset className="fields" disabled={step !== ''}>
+          <legend className="visually-hidden">{saved.cloud_name} account and models</legend>
+          <label>
+            API key
+            <input
+              type="password"
+              autoComplete="off"
+              spellCheck="false"
+              placeholder={saved.openai_api_key_set ? saved.openai_api_key_masked : 'Paste your key'}
+              {...field('openai_api_key')}
+            />
+            {saved.openai_api_key_set && (
+              <small>
+                A key is {KEY_SOURCE[saved.openai_api_key_source]}. Leave the field empty to keep it.{' '}
+                {saved.openai_api_key_source === 'ui' && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => save({ ...form, openai_api_key: null, clear_openai_api_key: true })}
+                  >
+                    Remove it
+                  </button>
+                )}
+              </small>
+            )}
           </label>
-          )}
-          <label className={`choice-item${form.provider === 'openai' ? ' selected' : ''}`}>
-            <input type="radio" name="provider" value="openai" checked={form.provider === 'openai'} onChange={set('provider')} />
-            <span><strong>OpenAI</strong><br /><span className="muted">Document text is sent to the OpenAI API.</span></span>
+          <label>
+            Model that answers
+            <input spellCheck="false" required {...field('openai_chat_model')} />
+          </label>
+          <label>
+            Model that searches
+            <input spellCheck="false" required {...field('openai_embed_model')} />
+            <small>If you change it, your documents have to be read again.</small>
           </label>
         </fieldset>
-
-        {form.provider === 'local' ? (
-          <div className="info-panel">
-            <p>Nothing to set up. The local AI starts with the app and downloads its models automatically on the first run.</p>
-            <p className="muted small">Answers: {local.chat} · Search: {local.embed}</p>
-            {localStatus && (
-              <p className={`status-line ${localStatus.ready ? 'status-ok' : 'status-wait'}`} role="status">{localStatus.message}</p>
-            )}
-          </div>
-        ) : (
-          <>
-            <label className="field">API key
-              <input type="password" autoComplete="off" value={apiKey} placeholder={keyPlaceholder} onChange={(e) => { setApiKey(e.target.value); setSaved(false) }} />
-              <span className="hint">Stored in the app's database on your machine and never sent back to the browser.</span>
-            </label>
-            {meta.source === 'ui' && (
-              <button type="button" className="btn btn-quiet" onClick={onClearKey} disabled={!!busy}>Remove saved key</button>
-            )}
-            <label className="field">Chat model
-              <input list="openai-chat" value={form.openai_chat_model} onChange={set('openai_chat_model')} spellCheck="false" />
-              <datalist id="openai-chat">{OPENAI_CHAT_MODELS.map((m) => <option key={m} value={m} />)}</datalist>
-            </label>
-            <label className="field">Embedding model
-              <input list="openai-embed" value={form.openai_embed_model} onChange={set('openai_embed_model')} spellCheck="false" />
-              <datalist id="openai-embed">{OPENAI_EMBED_MODELS.map((m) => <option key={m} value={m} />)}</datalist>
-            </label>
-          </>
-        )}
-
+      ) : (
         <p className="hint">
-          Documents are searchable only with the provider they were indexed with.
-          After switching, upload your documents again.
+          Uses {saved.local_chat_model} to answer and {saved.local_embed_model} to search. Both are downloaded
+          automatically.
         </p>
-
-        <div className="actions">
-          <button className="btn btn-primary" type="submit" disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button>
-          <button className="btn" type="button" onClick={onTest} disabled={!!busy}>{busy === 'test' ? 'Testing…' : 'Save and test connection'}</button>
-          {saved && <span className="saved" role="status">Settings saved</span>}
-        </div>
-      </form>
-
-      {error && <div className="notice notice-error" role="alert">{error}</div>}
+      )}
+      <button className="button" disabled={step !== ''}>
+        {{ '': 'Save and test', saving: 'Saving…', testing: 'Testing…' }[step]}
+      </button>
+      {error && (
+        <p className="warning" role="alert">
+          {error}
+        </p>
+      )}
       {result && (
-        <div className={`notice ${result.ok ? 'notice-ok' : 'notice-error'}`} role="status">
-          <strong>{result.message}</strong>
-          <ul className="checks">
-            {result.checks.map((c) => (
-              <li key={c.name} className={c.ok ? 'check-ok' : 'check-bad'}>
-                <span aria-hidden="true">{c.ok ? '✓' : '✕'}</span> <strong>{c.name}:</strong> {c.detail}
+        <div className="test-result" role="status">
+          <p>
+            <strong>{result.ok ? 'Saved. Everything works.' : `Saved, but the test failed. ${result.message}`}</strong>
+          </p>
+          <ul>
+            {result.checks.map((check) => (
+              <li key={check.name} className={check.ok ? 'ok' : 'warning'}>
+                {check.ok ? <Check aria-label="Passed" /> : <X aria-label="Failed" />}
+                <span>
+                  {check.name}: {check.detail}
+                </span>
               </li>
             ))}
           </ul>
         </div>
       )}
+    </form>
+  )
+}
+
+function Appearance() {
+  const [theme, choose] = useState(savedTheme)
+  return (
+    <fieldset className="segments">
+      <legend>Appearance</legend>
+      {Object.entries({ '': 'Like the system', light: 'Light', dark: 'Dark' }).map(([value, label]) => (
+        <label key={value}>
+          <input
+            type="radio"
+            name="theme"
+            checked={theme === value}
+            onChange={() => {
+              choose(value)
+              setTheme(value)
+            }}
+          />
+          <span>{label}</span>
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
+function History() {
+  const { list } = useStore(chats)
+  const [asking, setAsking] = useState(false)
+  return (
+    <section>
+      <h2>Conversations</h2>
+      <p>
+        {list.length ? `${count(list.length, 'conversation')} saved in this browser only.` : 'Nothing is saved yet.'}
+      </p>
+      {list.length > 0 && asking && (
+        <Confirm
+          question={`Delete ${count(list.length, 'conversation')}?`}
+          onNo={() => setAsking(false)}
+          onYes={() => {
+            removeAllChats()
+            setAsking(false)
+          }}
+        />
+      )}
+      {list.length > 0 && !asking && (
+        <button className="button quiet" onClick={() => setAsking(true)}>
+          Delete all conversations
+        </button>
+      )}
+    </section>
+  )
+}
+
+export default function Settings() {
+  const [saved, setSaved] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api.settings().then(setSaved, (problem) => setError(problem.message))
+  }, [])
+
+  return (
+    <div className="page settings">
+      <h1>Settings</h1>
+      {error && (
+        <p className="warning" role="alert">
+          {error}
+        </p>
+      )}
+      {saved && !saved.read_only && <AiForm saved={saved} onSaved={setSaved} />}
+      {saved?.read_only && (
+        <section>
+          <h2>AI that reads and answers</h2>
+          <p>
+            {saved.provider === 'openai' ? saved.cloud_name : 'On this server'}, with{' '}
+            {saved.provider === 'openai' ? saved.openai_chat_model : saved.local_chat_model} to answer and{' '}
+            {saved.provider === 'openai' ? saved.openai_embed_model : saved.local_embed_model} to search. It can’t be
+            changed in the public demo.
+          </p>
+          <DemoNotice />
+        </section>
+      )}
+      <Appearance />
+      <History />
     </div>
   )
 }

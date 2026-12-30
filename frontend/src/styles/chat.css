@@ -1,0 +1,417 @@
+.composer {
+  display: grid;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  background: var(--raised);
+  transition: box-shadow 0.12s;
+}
+.composer:focus-within {
+  box-shadow: 0 0 0 4px var(--marker-1);
+}
+/* The invisible copy of the text gives the field its height. */
+.composer-text {
+  display: grid;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+.composer-text::after {
+  content: attr(data-text) ' ';
+  visibility: hidden;
+}
+.composer-text::after,
+.composer textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  padding: 0.875rem 1.125rem 0.25rem;
+  font: 1.0625rem/1.5 var(--sans);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.composer textarea {
+  border: 0;
+  outline: none;
+  background: none;
+  overflow: hidden;
+  resize: none;
+}
+.composer textarea::placeholder {
+  color: var(--soft);
+  opacity: 1;
+}
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem 0.5rem;
+}
+.scope {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--soft);
+}
+.scope select {
+  min-width: 0;
+  max-width: 18rem;
+  min-height: 2.5rem;
+  padding: 0 2rem 0 0.625rem;
+  border: 0;
+  border-radius: 8px;
+  appearance: none;
+  background: none;
+  font-size: 0.9375rem;
+  text-overflow: ellipsis;
+  field-sizing: content; /* as wide as the chosen name, where browsers support it */
+}
+.scope select:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.scope option {
+  background: var(--raised);
+  color: var(--ink);
+}
+.scope .lucide {
+  position: absolute;
+  right: 0.5rem;
+  width: 1rem;
+  height: 1rem;
+  pointer-events: none;
+}
+.send {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  margin-left: auto;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--paper);
+}
+.send:disabled {
+  background: var(--hover);
+  color: var(--soft);
+}
+.send .lucide-square {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+/* ---- Conversation ---- */
+
+.chat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 27rem);
+  min-height: 100dvh;
+}
+.conversation {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.turns,
+.reply {
+  width: 100%;
+  max-width: 47rem;
+  margin: 0 auto;
+  padding: 0 2rem;
+}
+.turns {
+  display: grid;
+  gap: 3.5rem;
+  padding-top: 3.5rem;
+  padding-bottom: 3rem;
+}
+.turn {
+  display: grid;
+  gap: 0.875rem;
+  min-width: 0;
+}
+.turn > h2 {
+  font-size: 1.5rem;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.turn footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+.show-sources {
+  display: none;
+}
+.reply {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  padding-bottom: 1.5rem;
+  background: linear-gradient(transparent, var(--paper) 1.25rem);
+  padding-top: 1.25rem;
+}
+
+/* A stroke that is being drawn again and again while the app is searching. */
+.stage {
+  justify-self: start;
+  padding: 0.1em 0.3em;
+  margin-left: -0.3em;
+  border-radius: 3px 6px 4px 7px;
+  background: linear-gradient(var(--marker-1), var(--marker-1)) no-repeat 0 0 / 100% 100%;
+  color: var(--marker-ink);
+  animation: searching 1.6s ease-in-out infinite;
+}
+@keyframes searching {
+  0% {
+    background-size: 0 100%;
+    background-position: 0 0;
+    color: var(--soft);
+  }
+  45%,
+  60% {
+    background-size: 100% 100%;
+    background-position: 0 0;
+    color: var(--marker-ink);
+  }
+  61% {
+    background-size: 100% 100%;
+    background-position: 100% 0;
+    color: var(--marker-ink);
+  }
+  100% {
+    background-size: 0 100%;
+    background-position: 100% 0;
+    color: var(--soft);
+  }
+}
+
+.answer {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.answer > * {
+  min-width: 0;
+}
+.answer :is(ul, ol) {
+  display: grid;
+  gap: 0.375rem;
+  padding-left: 1.375rem;
+}
+.answer ul {
+  list-style: disc;
+}
+.answer li::marker {
+  color: var(--soft);
+}
+.answer :is(h1, h2, h3, h4) {
+  margin-top: 0.5rem;
+  font-size: 1.125rem;
+  letter-spacing: 0;
+}
+.answer code {
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  background: var(--hover);
+  font-size: 0.9em;
+}
+.answer pre {
+  padding: 0.875rem 1rem;
+  overflow-x: auto;
+  border-radius: var(--round);
+  background: var(--desk);
+}
+.answer pre code {
+  padding: 0;
+  background: none;
+}
+.answer blockquote {
+  font-family: var(--serif);
+}
+.table-scroll {
+  overflow-x: auto;
+}
+.answer table {
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+.answer :is(td, th) {
+  padding: 0.5rem 1.5rem 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.answer .citation:hover,
+.answer .citation.active {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--marker-ring, var(--ink));
+}
+.answer.writing > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 0.5em;
+  height: 1.1em;
+  margin-left: 0.2em;
+  border-radius: 2px;
+  background: var(--marker-1);
+  vertical-align: -0.18em;
+  animation: breathe 0.6s ease-in-out infinite alternate;
+}
+
+.notice {
+  display: flex;
+  gap: 0.875rem;
+  padding: 1rem 1.125rem;
+  border-radius: var(--round);
+  background: var(--desk);
+  overflow-wrap: anywhere;
+}
+.notice > .lucide {
+  margin-top: 0.125rem;
+  color: var(--soft);
+}
+.notice.danger > .lucide {
+  color: var(--danger);
+}
+
+/* ---- Sources ---- */
+
+.evidence {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  padding: 1.25rem 1.25rem 2rem;
+  overflow-y: auto;
+  background: var(--desk);
+}
+.evidence-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.75rem;
+}
+.evidence ul {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+.passage {
+  padding: 1rem 1.125rem;
+  border-radius: var(--round);
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+  transition: box-shadow 0.12s;
+}
+.passage.active {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.passage header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.625rem;
+  font-size: 0.875rem;
+}
+.passage-number {
+  min-width: 1.4rem;
+  flex: none;
+  padding: 0 0.35rem;
+  border-radius: 4px 6px 5px 7px;
+  background: var(--marker);
+  color: var(--marker-ink);
+  font-weight: 650;
+  text-align: center;
+}
+.passage-file {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.passage-page {
+  flex: none;
+  margin-left: auto;
+  color: var(--soft);
+}
+.passage blockquote {
+  font: 0.9375rem/1.65 var(--serif);
+  overflow-wrap: anywhere;
+}
+.paragraph-gap {
+  display: block;
+  height: 0.5rem;
+}
+.passage .text-button {
+  margin-top: 0.375rem;
+}
+
+@media (max-width: 70rem) {
+  .chat {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .show-sources {
+    display: inline-flex;
+  }
+  .evidence {
+    position: fixed;
+    z-index: 30;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(27rem, 100vw);
+    visibility: hidden;
+    transform: translateX(100%);
+    transition:
+      transform 0.22s ease-out,
+      visibility 0.22s;
+  }
+  .evidence.open {
+    visibility: visible;
+    transform: none;
+  }
+  .evidence .drawer-close {
+    display: inline-grid;
+  }
+}
+@media (min-width: 70.01rem) {
+  .evidence-scrim {
+    display: none;
+  }
+}
+@media (max-width: 52rem) {
+  .chat {
+    min-height: calc(100dvh - 3.5rem);
+  }
+  .turns,
+  .reply {
+    padding-inline: 1rem;
+  }
+  .turns {
+    gap: 2.5rem;
+    padding-top: 1.75rem;
+  }
+  .turn > h2 {
+    font-size: 1.3125rem;
+  }
+  .reply {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 40rem) {
+  /* On a phone the sources come up from below, so the answer above stays visible. */
+  .evidence {
+    top: auto;
+    width: 100%;
+    height: auto;
+    max-height: 72dvh;
+    border-radius: 16px 16px 0 0;
+    transform: translateY(100%);
+  }
+}

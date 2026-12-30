@@ -2,8 +2,29 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Document Assistant</title>
+    <meta
+      name="description"
+      content="Ask questions about your own PDF and text files. Every answer links to the sentence it came from."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Document Assistant" />
+    <meta
+      property="og:description"
+      content="Ask questions about your own PDF and text files. Every answer links to the sentence it came from."
+    />
+    <meta property="og:image" content="/preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#ffe14d" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // Set the saved theme before the first paint, so a dark page doesn't flash white.
+      try {
+        const theme = localStorage.getItem('theme')
+        if (theme) document.documentElement.dataset.theme = theme
+      } catch {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

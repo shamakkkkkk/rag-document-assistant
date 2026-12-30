@@ -1,115 +1,191 @@
-import { useEffect, useRef, useState } from 'react'
-import { api } from '../api.js'
+import { Check, Copy, Quote, RotateCw, SearchX, TriangleAlert } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ask, limitToDocuments, retry, stop } from '../chats.js'
+import Answer, { sourceName } from '../components/Answer.jsx'
+import Composer from '../components/Composer.jsx'
+import Evidence from '../components/Evidence.jsx'
+import { library } from '../library.js'
+import { Link } from '../router.jsx'
+import { useStore } from '../store.js'
+import { count } from '../utils.js'
 
-function Sources({ sources }) {
-  if (!sources.length) return null
+function stageText(stage) {
+  if (stage?.stage === 'starting') return stage.message
+  if (stage?.stage === 'indexing') return `Reading ${stage.filename}, ${stage.progress}% done`
+  if (stage?.stage === 'searching') return `Searching ${count(stage.documents, 'document')}`
+  if (stage?.stage === 'reading') return `Reading ${count(stage.passages, 'passage')}`
+  return 'Sending the question'
+}
+
+/** Without a graphics chip the local model needs its time. Nobody should think that the app hangs. */
+function SlowHint() {
+  const { stats } = useStore(library)
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), 10_000)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!late || stats?.provider !== 'local') return null
   return (
-    <div className="sources">
-      <span className="sources-title">Sources</span>
-      {sources.map((s, i) => (
-        <details key={i} className="source" open={i === 0}>
-          <summary>
-            <span className="source-name">{s.filename}</span>
-            {s.page ? <span className="muted">page {s.page}</span> : null}
-          </summary>
-          <blockquote>{s.text}</blockquote>
-        </details>
-      ))}
+    <p className="hint">The AI runs on this computer, so an answer can take a minute or two. Later ones are faster.</p>
+  )
+}
+
+function CopyButton({ turn }) {
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    const cited = turn.sources.filter((source) => source.number)
+    const list = cited.map((source) => `[${source.number}] ${sourceName(source)}`)
+    await navigator.clipboard.writeText([turn.answer, list.join('\n')].filter(Boolean).join('\n\n'))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+  if (!navigator.clipboard) return null // only on https and localhost
+  return (
+    <button className="text-button" onClick={() => copy().catch(() => {})}>
+      {copied ? <Check /> : <Copy />} {copied ? 'Copied' : 'Copy'}
+    </button>
+  )
+}
+
+function Notice({ icon: Icon, children, tone = '' }) {
+  return (
+    <div className={`notice ${tone}`}>
+      <Icon aria-hidden="true" />
+      <div>{children}</div>
     </div>
   )
 }
 
-export default function Chat({ go }) {
-  const [messages, setMessages] = useState([])
-  const [question, setQuestion] = useState('')
-  const [loading, setLoading] = useState(false)
-  const endRef = useRef(null)
+function Turn({ turn, last, active, onSelect, onShowSources, onRetry }) {
+  const { status, answer, sources } = turn
+  const working = status === 'working'
+  const text = ['working', 'answered', 'stopped'].includes(status) && answer
+  return (
+    <article className="turn" aria-busy={working}>
+      <h2>{turn.question}</h2>
+      {working && !answer && <p className="stage">{stageText(turn.stage)}</p>}
+      {working && !answer && turn.stage?.stage === 'reading' && <SlowHint />}
+      {text && <Answer text={answer} sources={sources} active={active} onSelect={onSelect} writing={working} />}
+      {status === 'stopped' && <p className="hint">Stopped.</p>}
+      {status === 'not_found' && <Notice icon={SearchX}>{answer}</Notice>}
+      {status === 'no_documents' && (
+        <Notice icon={SearchX}>
+          {answer} <Link to="/documents">Go to Documents</Link>
+        </Notice>
+      )}
+      {status === 'error' && (
+        <Notice icon={TriangleAlert} tone="danger">
+          {answer}
+        </Notice>
+      )}
+      {!working && (
+        <footer>
+          {sources.length > 0 && (
+            <button className="text-button show-sources" onClick={onShowSources}>
+              <Quote /> {count(sources.length, 'source')}
+            </button>
+          )}
+          {text && <CopyButton turn={turn} />}
+          {last && (
+            <button className="text-button" onClick={onRetry}>
+              <RotateCw /> Ask again
+            </button>
+          )}
+        </footer>
+      )}
+    </article>
+  )
+}
 
+/** Keeps the newest text in view, unless the reader has scrolled up. */
+function useFollow(content) {
+  const following = useRef(true)
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, loading])
-
-  async function ask(e) {
-    e.preventDefault()
-    const text = question.trim()
-    if (!text || loading) return
-    setMessages((m) => [...m, { role: 'user', text }])
-    setQuestion('')
-    setLoading(true)
-    try {
-      const res = await api.chat(text)
-      setMessages((m) => [...m, { role: 'assistant', ...res }])
-    } catch (err) {
-      setMessages((m) => [...m, { role: 'assistant', status: 'error', answer: err.message, sources: [] }])
-    } finally {
-      setLoading(false)
+    const onScroll = () => {
+      const { scrollHeight } = document.documentElement
+      following.current = window.innerHeight + window.scrollY > scrollHeight - 100
     }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+  useEffect(() => {
+    if (following.current) window.scrollTo({ top: document.documentElement.scrollHeight })
+  }, [content])
+  return useCallback(() => {
+    following.current = true
+  }, [])
+}
+
+export default function Chat({ chat }) {
+  const [selected, setSelected] = useState({ turn: null, source: null }) // turn: null = the newest one
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const follow = useFollow(chat?.turns)
+  const closeSheet = useCallback(() => setSheetOpen(false), [])
+
+  if (!chat) {
+    return (
+      <div className="page">
+        <h1>This conversation isn’t here</h1>
+        <p>
+          Conversations are stored in the browser they were started in. <Link to="/">Ask a new question</Link>
+        </p>
+      </div>
+    )
   }
 
-  function onKeyDown(e) {
-    if (e.key === 'Enter' && !e.shiftKey) ask(e)
+  const newest = chat.turns.at(-1)
+  const shown = chat.turns.find((turn) => turn.id === selected.turn) ?? newest
+  const show = (turn, source) => {
+    setSelected({ turn: turn.id, source })
+    setSheetOpen(true)
   }
 
   return (
     <div className="chat">
-      <h1>Chat</h1>
-      <div className="thread" aria-live="polite">
-        {messages.length === 0 && (
-          <div className="empty">
-            <strong>Ask about your documents</strong>
-            <p className="muted">Answers use only your uploaded files, and the source passages are shown below each answer.</p>
-          </div>
-        )}
-        {messages.map((m, i) =>
-          m.role === 'user' ? (
-            <div key={i} className="msg msg-user">{m.text}</div>
-          ) : (
-            <div key={i} className={`msg msg-bot msg-${m.status}`}>
-              {m.status === 'answered' && (
-                <>
-                  <p className="answer-text">{m.answer}</p>
-                  <Sources sources={m.sources} />
-                </>
-              )}
-              {m.status === 'not_found' && (
-                <>
-                  <strong>Not found in your documents</strong>
-                  <p>{m.answer}</p>
-                </>
-              )}
-              {m.status === 'no_documents' && (
-                <>
-                  <p>{m.answer}</p>
-                  <button className="btn" onClick={() => go('documents')}>Go to Documents</button>
-                </>
-              )}
-              {m.status === 'error' && (
-                <>
-                  <strong>Something went wrong</strong>
-                  <p>{m.answer}</p>
-                  <button className="btn" onClick={() => go('settings')}>Check settings</button>
-                </>
-              )}
-            </div>
-          ),
-        )}
-        {loading && <div className="msg msg-bot"><span className="spinner" aria-hidden="true" /> Searching your documents…</div>}
-        <div ref={endRef} />
+      <div className="conversation">
+        <h1 className="visually-hidden">Conversation</h1>
+        <div className="turns" aria-live="polite">
+          {chat.turns.map((turn) => (
+            <Turn
+              key={turn.id}
+              turn={turn}
+              last={turn === newest}
+              active={turn === shown ? selected.source : null}
+              onSelect={(source) => show(turn, source)}
+              onShowSources={() => show(turn, null)}
+              onRetry={() => {
+                setSelected({ turn: null, source: null })
+                follow()
+                retry(chat.id)
+              }}
+            />
+          ))}
+        </div>
+        <div className="reply">
+          <Composer
+            onAsk={(question) => {
+              setSelected({ turn: null, source: null })
+              follow()
+              ask(chat.id, question)
+            }}
+            onStop={() => stop(chat.id)}
+            busy={newest?.status === 'working'}
+            documentIds={chat.documentIds}
+            onLimit={(documentIds) => limitToDocuments(chat.id, documentIds)}
+            placeholder="Ask a follow-up question"
+            autoFocus
+          />
+        </div>
       </div>
-
-      <form className="composer" onSubmit={ask}>
-        <textarea
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder="Ask a question about your documents"
-          rows={2}
-          maxLength={2000}
-          aria-label="Question"
-        />
-        <button className="btn btn-primary" type="submit" disabled={loading || !question.trim()}>Ask</button>
-      </form>
-      <p className="muted small">Each question is answered on its own; the conversation isn't saved after you leave this page.</p>
+      <Evidence
+        key={shown?.id}
+        turn={shown}
+        active={selected.source}
+        onSelect={(source) => setSelected({ turn: shown.id, source })}
+        open={sheetOpen}
+        onClose={closeSheet}
+      />
     </div>
   )
 }
