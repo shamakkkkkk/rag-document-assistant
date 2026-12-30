@@ -184,6 +184,15 @@ def test_rate_limit_waits_as_long_as_the_server_asks(server):
     assert waited == [20, 15]
 
 
+def test_nobody_waits_for_minutes_in_front_of_the_screen(server):
+    server.replies = [(429, {"retry-after": "60"}, {}), (429, {"retry-after": "60"}, {})]
+    with pytest.raises(ProviderError, match="rate limit"):
+        providers.embed_texts(CLOUD, ["a"], "query", sleep=lambda seconds: pytest.fail("must not wait"))
+    with pytest.raises(ProviderError, match="rate limit"):
+        collect(providers.stream_chat(CLOUD, "s", "u"))
+    assert len(server.requests) == 2
+
+
 def test_no_retry_when_the_account_has_no_credit(server):
     server.replies = [(429, {}, {"error": {"code": "insufficient_quota", "message": "You exceeded your quota"}})]
     with pytest.raises(ProviderError, match="quota"):

@@ -3,14 +3,15 @@ import { randomId, storage } from './store.js'
 // Empty: the API is on the same address, which is the normal case. See .env.example.
 const BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 
+let ownId // a browser that blocks storage must not get a new, empty library with every request
+
 /** The public demo keeps every browser's files apart by this random id. Other installations ignore it. */
 function workspaceId() {
-  let id = storage.read('workspace', null)
-  if (!id) {
-    id = randomId()
-    storage.write('workspace', id)
-  }
-  return id
+  const saved = storage.read('workspace', null)
+  if (saved) return saved
+  ownId ??= randomId()
+  storage.write('workspace', ownId)
+  return ownId
 }
 
 function describeError(body, status) {

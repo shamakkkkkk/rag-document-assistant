@@ -8,7 +8,7 @@ import pytest
 from app import config
 from app.main import app
 from app.services import library, providers
-from tests.conftest import upload, wait_until_indexed
+from tests.conftest import upload, upload_together, wait_until_indexed
 
 
 def ask(client, question, **extra):
@@ -33,6 +33,19 @@ def test_loading_the_model_ahead_never_fails(client):
 def test_chat_without_documents(client):
     assert ask(client, "anything?")["status"] == "no_documents"
     assert client.post("/api/chat", json={"question": "   "}).status_code == 400
+
+
+def test_broken_characters_are_dropped(client):
+    """Half an emoji is left over when JavaScript cuts a text in the wrong place."""
+    upload(client)
+    wait_until_indexed(client)
+    is_json = {"content-type": "application/json"}
+    body = r'{"question": "Capital of France?\ud83d", "history": [{"question": "\udc00", "answer": "\ud83d\u0000"}]}'
+    for path in ("/api/chat", "/api/chat/stream"):
+        response = client.post(path, content=body, headers=is_json)
+        assert response.status_code == 200 and "Paris" in response.text
+    body = r'{"openai_chat_model": "gpt\u0000\ud83d-x"}'
+    assert client.put("/api/settings", content=body, headers=is_json).json()["openai_chat_model"] == "gpt-x"
 
 
 def test_upload_ask_not_found_delete(client):
@@ -183,6 +196,11 @@ def test_the_same_file_is_not_indexed_twice(client):
     upload(client, "first.txt")
     again = upload(client, "second.txt")
     assert again.status_code == 409 and "first.txt" in again.json()["detail"]
+
+
+def test_the_same_file_uploaded_twice_at_once(client, monkeypatch):
+    assert upload_together(client, monkeypatch, [("a.txt", b"same text"), ("b.txt", b"same text")]) == [201, 409]
+    assert len(client.get("/api/documents").json()) == 1
 
 
 def test_strange_file_names(client):

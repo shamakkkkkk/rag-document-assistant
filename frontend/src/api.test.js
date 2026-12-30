@@ -43,6 +43,17 @@ test.each([
   await expect(api.documents()).rejects.toThrow(message)
 })
 
+test('the workspace id stays the same in a browser that blocks storage', async () => {
+  vi.stubGlobal('localStorage', undefined)
+  vi.resetModules() // like opening the page anew
+  const page = await import('./api.js')
+  const requests = mockApi({ 'GET /documents': [], 'POST /samples/handbook': {} })
+  await page.api.addSample('handbook')
+  await page.api.documents()
+  const [added, listed] = requests.map(({ headers }) => headers['X-Workspace-Id'])
+  expect(listed).toBe(added)
+})
+
 test('every browser has one random workspace id', async () => {
   localStorage.clear()
   const requests = mockApi({ 'GET /documents': [] })

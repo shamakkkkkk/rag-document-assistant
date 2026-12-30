@@ -85,7 +85,7 @@ def upload_document(
     return _add(db, workspace, name, data)
 
 
-@router.post("/documents/{document_id}/index", response_model=DocumentOut)
+@router.post("/documents/{document_id}/index", response_model=DocumentOut, dependencies=[Depends(rate_limit("upload"))])
 def reindex_document(document_id: int, db: Session = Depends(get_db), workspace: str = Depends(get_workspace)):
     """Index a document again: after an error, or to make it searchable with the current AI provider."""
     doc = _own_document(document_id, workspace, db)

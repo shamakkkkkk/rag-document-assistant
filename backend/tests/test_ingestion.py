@@ -145,7 +145,7 @@ def test_model_is_fixed_when_the_settings_change_during_the_job(client, monkeypa
     assert len(used) > 1 and set(used) == {doc["embed_model"]} == {"text-embedding-3-small"}
 
 
-def test_document_deleted_during_the_job(client, monkeypatch):
+def test_document_deleted_during_the_job(client, monkeypatch, caplog):
     started, deleted = threading.Event(), threading.Event()
 
     def slow(cfg, texts, *args, **kwargs):
@@ -162,6 +162,32 @@ def test_document_deleted_during_the_job(client, monkeypatch):
     ingestion.queue.start()
     assert client.get("/api/documents").json() == []
     assert counts(doc["id"]) == (0, 0)
+    assert "indexing failed" not in caplog.text
+
+
+def test_document_deleted_at_the_last_moment(client, monkeypatch, caplog):
+    """After the last look at the document, before it is marked as ready."""
+    read_settings, looks = ingestion.get_config, []
+
+    def delete_during_the_last_look(db):
+        looks.append(db)
+        if len(looks) == 2:
+            client.delete(f"/api/documents/{doc['id']}")
+        return read_settings(db)
+
+    release = threading.Event()
+    monkeypatch.setattr(
+        providers, "embed_texts", lambda cfg, texts, *a, **k: release.wait(5) and fake_embed(cfg, texts)
+    )
+    monkeypatch.setattr(ingestion, "get_config", delete_during_the_last_look)
+    doc = upload(client).json()
+    release.set()
+    while len(looks) < 2:
+        time.sleep(0.01)
+    ingestion.queue.stop()
+    ingestion.queue.start()
+    assert client.get("/api/documents").json() == []
+    assert "indexing failed" not in caplog.text
 
 
 def test_many_uploads_do_not_block_the_app(client, monkeypatch):

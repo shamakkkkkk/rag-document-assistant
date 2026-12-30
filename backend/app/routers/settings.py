@@ -29,7 +29,8 @@ def _to_out(db: Session) -> SettingsOut:
         openai_chat_model=cfg.openai_chat_model,
         openai_embed_model=cfg.openai_embed_model,
         openai_api_key_set=bool(cfg.openai_api_key),
-        openai_api_key_masked=mask_key(cfg.openai_api_key),  # the full key is never returned
+        # The full key is never returned, and strangers have no use for its last characters either.
+        openai_api_key_masked="" if config.DEMO_MODE else mask_key(cfg.openai_api_key),
         openai_api_key_source=stored_api_key_source(db),
         read_only=config.DEMO_MODE,
     )

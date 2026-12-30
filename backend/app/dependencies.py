@@ -28,7 +28,7 @@ def get_workspace(x_workspace_id: str | None = Header(None)) -> str:
 
 
 class RateLimiter:
-    """Allows `limit` requests per client and minute. Kept in memory: there is one server process."""
+    """Allows `limit` requests per client within `seconds`. Kept in memory: there is one server process."""
 
     def __init__(self, limit: int, seconds: float = 60, clock=time.monotonic):
         self.limit, self.seconds, self._clock = limit, seconds, clock
@@ -50,26 +50,41 @@ class RateLimiter:
             return 0
 
 
+DAY = 24 * 60 * 60
+
+# For each kind of request: the limit of one visitor per minute, and of all visitors together per day.
 _limiters = {
-    "question": RateLimiter(config.DEMO_QUESTIONS_PER_MINUTE),
-    "upload": RateLimiter(config.DEMO_UPLOADS_PER_MINUTE),
+    "question": (RateLimiter(config.DEMO_QUESTIONS_PER_MINUTE), RateLimiter(config.DEMO_QUESTIONS_PER_DAY, DAY)),
+    "upload": (RateLimiter(config.DEMO_UPLOADS_PER_MINUTE), RateLimiter(config.DEMO_UPLOADS_PER_DAY, DAY)),
 }
 
 
+def _visitor(request: Request) -> str:
+    address = request.headers.get(config.CLIENT_IP_HEADER) if config.CLIENT_IP_HEADER else None
+    return address or (request.client.host if request.client else "unknown")
+
+
+def _refuse(wait: float, message: str) -> None:
+    if wait:
+        seconds = int(wait) + 1
+        raise HTTPException(429, message.format(seconds=seconds), headers={"Retry-After": str(seconds)})
+
+
 def rate_limit(kind: str):
-    """Dependency that protects the free AI quota of the public demo."""
+    """Dependency that protects the AI quota, and the money behind it, in the public demo."""
 
     def check(request: Request) -> None:
         if not config.DEMO_MODE:
             return
-        wait = _limiters[kind].wait_time(request.client.host if request.client else "unknown")
-        if wait:
-            seconds = int(wait) + 1
-            raise HTTPException(
-                429,
-                f"That was a lot of requests in one minute. Try again in {seconds} seconds.",
-                headers={"Retry-After": str(seconds)},
-            )
+        visitor, everyone = _limiters[kind]
+        _refuse(
+            visitor.wait_time(_visitor(request)),
+            "That was a lot of requests in one minute. Try again in {seconds} seconds.",
+        )
+        _refuse(
+            everyone.wait_time("everyone"),
+            "This demo has reached its limit for today. Try again tomorrow, or run the app on your own computer.",
+        )
 
     return check
 

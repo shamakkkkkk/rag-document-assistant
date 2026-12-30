@@ -82,8 +82,14 @@ DEMO_MODE = _flag("DEMO_MODE", False)
 DEMO_KEEP_DAYS = int(_env("DEMO_KEEP_DAYS", "7"))
 DEMO_MAX_DOCUMENTS = int(_env("DEMO_MAX_DOCUMENTS", "10"))
 DEMO_MAX_PASSAGES = int(_env("DEMO_MAX_PASSAGES", "500"))  # per file, about 150 pages
+# Per visitor and minute, and per day for all visitors together: that is the most the AI can cost.
 DEMO_QUESTIONS_PER_MINUTE = int(_env("DEMO_QUESTIONS_PER_MINUTE", "10"))
+DEMO_QUESTIONS_PER_DAY = int(_env("DEMO_QUESTIONS_PER_DAY", "300"))
 DEMO_UPLOADS_PER_MINUTE = int(_env("DEMO_UPLOADS_PER_MINUTE", "10"))
+DEMO_UPLOADS_PER_DAY = int(_env("DEMO_UPLOADS_PER_DAY", "100"))
+# The header in which the host's proxy puts the visitor's address. X-Forwarded-For is no proof of it:
+# visitors can send that one themselves. Render is behind Cloudflare, which refuses forged values.
+CLIENT_IP_HEADER = _env("CLIENT_IP_HEADER", "CF-Connecting-IP" if _env("RENDER") else "")
 
 # Address of the source code, linked in the sidebar. Render tells which GitHub repository it has built.
 _repository = _env("RENDER_GIT_REPO_SLUG")

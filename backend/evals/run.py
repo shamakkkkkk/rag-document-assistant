@@ -108,8 +108,10 @@ def main() -> None:
     }
     print(f"\n{models}")
     for name, label in labels.items():
-        print(f"  {label:<50} {sum(marks[name])}/{len(marks[name])}")
-    print(f"  {'Seconds until the first word (median)':<50} {statistics.median(first_words):.1f}")
+        results = marks.get(name, [])  # nothing to say about the sources if every answer was wrong
+        print(f"  {label:<50} {sum(results)}/{len(results)}")
+    if first_words:
+        print(f"  {'Seconds until the first word (median)':<50} {statistics.median(first_words):.1f}")
     print(f"  {'Seconds until the answer is complete (median)':<50} {statistics.median(times):.1f}")
 
 

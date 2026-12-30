@@ -7,7 +7,9 @@ import hashlib
 import math
 import os
 import re
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -95,6 +97,22 @@ def client(fakes):
 
 def upload(client, name="geo.txt", content=b"The capital of France is Paris. France is in Europe.", **kwargs):
     return client.post("/api/documents", files={"file": (name, content, "text/plain")}, **kwargs)
+
+
+def upload_together(client, monkeypatch, files, **kwargs):
+    """Uploads that pass the first check at the same moment, before any of them is stored."""
+    from app.services import library
+
+    everyone_is_reading, read = threading.Barrier(len(files)), library.extract_pages
+
+    def extract_pages(*args):
+        everyone_is_reading.wait(5)
+        return read(*args)
+
+    monkeypatch.setattr(library, "extract_pages", extract_pages)
+    with ThreadPoolExecutor(len(files)) as pool:
+        uploads = [pool.submit(upload, client, name, content, **kwargs) for name, content in files]
+    return sorted(done.result().status_code for done in uploads)
 
 
 def wait_until_indexed(client, **kwargs):

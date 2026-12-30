@@ -31,9 +31,8 @@ def safe_filename(name: str) -> str:
     return stem[: 200 - len(extension)] + extension
 
 
-def add_document(db: Session, workspace: str, filename: str, data: bytes, cfg: ProviderConfig) -> Document:
-    """Store the text of a file and queue it for indexing."""
-    content_hash = hashlib.sha256(data).hexdigest()
+def _check_library(db: Session, workspace: str, content_hash: str) -> None:
+    """Is the file new, and is there room for it?"""
     twin = db.scalar(select(Document).where(Document.workspace == workspace, Document.content_hash == content_hash))
     if twin is not None:
         raise LibraryError(f"This file is already in your library as “{twin.filename}”.")
@@ -41,6 +40,12 @@ def add_document(db: Session, workspace: str, filename: str, data: bytes, cfg: P
         count = db.scalar(select(func.count(Document.id)).where(Document.workspace == workspace))
         if count >= config.DEMO_MAX_DOCUMENTS:
             raise LibraryError(f"This demo holds {config.DEMO_MAX_DOCUMENTS} files. Delete one to add another.")
+
+
+def add_document(db: Session, workspace: str, filename: str, data: bytes, cfg: ProviderConfig) -> Document:
+    """Store the text of a file and queue it for indexing."""
+    content_hash = hashlib.sha256(data).hexdigest()
+    _check_library(db, workspace, content_hash)
     db.commit()  # reading a long PDF takes seconds: give the connection back until then
 
     pages = extract_pages(filename, data)
@@ -64,6 +69,10 @@ def add_document(db: Session, workspace: str, filename: str, data: bytes, cfg: P
         chunk_count=len(chunks),
     )
     doc.chunks = [Chunk(chunk_index=i, page=page, content=text) for i, (page, text) in enumerate(chunks)]
+    # Check again: other uploads may have been faster. The lock lets one at a time into each library
+    # and is released by the commit.
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(workspace))))
+    _check_library(db, workspace, content_hash)
     db.add(doc)
     db.commit()
     queue.submit(doc.id)

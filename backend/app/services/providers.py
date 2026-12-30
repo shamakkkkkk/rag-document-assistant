@@ -36,7 +36,8 @@ LOCAL_MAX_ANSWER = 700
 LOCAL_CONTEXT = 4096  # tokens for the passages, the question and the answer
 
 RETRY_STATUS = {429, 500, 502, 503, 504}
-QUICK_RETRY = (1, 3)  # someone is waiting for the answer
+QUICK_RETRY = (1, 2, 4)  # someone is waiting for the answer
+LONGEST_QUICK_PAUSE = 10  # if the server wants a longer one, saying so is better than silence
 
 
 class ProviderError(Exception):
@@ -77,12 +78,14 @@ def _retry_after(resp: httpx.Response) -> float:
         return 0
 
 
-def _pause(resp: httpx.Response, wait: float | None) -> float | None:
+def _pause(resp: httpx.Response, wait: float | None, quick: bool) -> float | None:
     """Seconds until a failed request should be repeated: `wait`, or more if the server asks for it.
-    None if the request worked or repeating it can't help."""
+    None if the request worked, repeating it can't help or, when it has to be quick, takes too long."""
     if wait is None or resp.status_code not in RETRY_STATUS or _error_body(resp).get("code") == "insufficient_quota":
         return None
     wait = max(wait, _retry_after(resp))
+    if quick and wait > LONGEST_QUICK_PAUSE:
+        return None
     log.info("%s answered %d, trying again in %.0fs", resp.url.host, resp.status_code, wait)
     return wait
 
@@ -102,7 +105,7 @@ async def _stream(
             async with client.stream("POST", url, json=payload, headers=headers) as resp:
                 if resp.status_code >= 400:
                     await resp.aread()
-                pause = _pause(resp, wait)
+                pause = _pause(resp, wait, quick=True)
                 if pause is None:
                     yield resp
                     return
@@ -246,7 +249,7 @@ def _fit_dimensions(model: str, vec: list[float]) -> list[float]:
 
 
 def _embed_openai(
-    cfg: ProviderConfig, texts: list[str], waits: tuple[float, ...], sleep: Callable[[float], object]
+    cfg: ProviderConfig, texts: list[str], waits: tuple[float, ...], sleep: Callable[[float], object], quick: bool
 ) -> list[list[float]]:
     headers = _openai_headers(cfg)
     payload: dict = {"model": cfg.openai_embed_model, "input": texts}
@@ -256,7 +259,7 @@ def _embed_openai(
         with _client(120) as client:
             for wait in (*waits, None):
                 resp = client.post(f"{config.OPENAI_BASE_URL}/embeddings", json=payload, headers=headers)
-                pause = _pause(resp, wait)
+                pause = _pause(resp, wait, quick)
                 if pause is None:
                     break
                 sleep(pause)
@@ -312,14 +315,17 @@ def embed_texts(
     retry_waits: tuple[float, ...] = QUICK_RETRY,
     sleep: Callable[[float], object] = time.sleep,
 ) -> list[list[float]]:
-    """Vectors for up to EMBED_BATCH texts. kind is 'document' or 'query' (only some models use it)."""
+    """Vectors for up to EMBED_BATCH texts. kind is 'document' or 'query': some models tell them apart,
+    and behind a query there is a person who waits."""
     if not texts:
         return []
     for_passage, for_question = EMBED_LABELS.get(cfg.embed_model.split(":")[0], ("", ""))
     label = for_passage if kind == "document" else for_question
     texts = [label + text for text in texts]
     local = cfg.provider == "local"
-    vectors = _embed_ollama(cfg, texts) if local else _embed_openai(cfg, texts, retry_waits, sleep)
+    vectors = (
+        _embed_ollama(cfg, texts) if local else _embed_openai(cfg, texts, retry_waits, sleep, quick=kind == "query")
+    )
     if len(vectors) != len(texts):
         raise ProviderError("The embedding provider returned an unexpected number of vectors.")
     for vec in vectors:

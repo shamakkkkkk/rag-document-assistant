@@ -1,6 +1,16 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class Input(BaseModel):
+    """What the browser sends. Drops characters that can't be stored or passed on: NUL, and half an
+    emoji, which is left over when JavaScript cuts a text in the wrong place."""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _drop_broken_characters(cls, value: object) -> object:
+        return value.encode("utf-8", "ignore").decode().replace("\0", "") if isinstance(value, str) else value
 
 
 class DocumentOut(BaseModel):
@@ -20,12 +30,12 @@ class DocumentOut(BaseModel):
     searchable: bool = True  # false: indexed by another model, re-index to use it
 
 
-class Turn(BaseModel):
+class Turn(Input):
     question: str = Field(max_length=2000)
     answer: str = Field(max_length=8000)
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(Input):
     question: str = Field(min_length=1, max_length=2000)
     history: list[Turn] = Field(default=[], max_length=20, description="Earlier turns, oldest first")
     document_ids: list[int] | None = Field(default=None, max_length=100, description="Search only these documents")
@@ -68,7 +78,7 @@ class SettingsOut(BaseModel):
     read_only: bool  # public demo
 
 
-class SettingsUpdate(BaseModel):
+class SettingsUpdate(Input):
     provider: str | None = None
     openai_chat_model: str | None = Field(default=None, max_length=128)
     openai_embed_model: str | None = Field(default=None, max_length=128)

@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 from sqlalchemy import func, select, update
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.db import SessionLocal
 from app.models import Chunk, Document
@@ -85,6 +86,8 @@ def index_document(document_id: int, stop: threading.Event) -> None:
                 db.commit()
     except providers.ProviderError as exc:
         _fail(document_id, str(exc))
+    except StaleDataError:
+        log.info("document %s was deleted while it was being read", document_id)
     except Exception:
         log.exception("indexing failed for document %s", document_id)
         _fail(document_id, "Something went wrong while indexing this file. Try again.")
