@@ -5,7 +5,7 @@
 # To use OpenAI instead, delete the three OPENAI_ values below and enter an OpenAI key.
 services:
   - type: web
-    name: rag-assistant
+    name: rag-document-assistant
     runtime: docker
     plan: free
     region: frankfurt          # create the Neon project in the same region

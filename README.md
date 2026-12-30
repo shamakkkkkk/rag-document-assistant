@@ -1,6 +1,6 @@
 # Document Assistant
 
-[![CI](https://github.com/shamakkkkkk/rag-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/shamakkkkkk/rag-assistant/actions/workflows/ci.yml)
+[![CI](https://github.com/shamakkkkkk/rag-document-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/shamakkkkkk/rag-document-assistant/actions/workflows/ci.yml)
 
 Ask questions about your own PDF and text files and see the exact sentence behind every answer. If the documents don't contain the answer, the app says so instead of guessing.
 
@@ -23,8 +23,8 @@ Built with FastAPI, PostgreSQL + pgvector and React, without an LLM framework.
 You need [Docker](https://docs.docker.com/get-docker/) with 5 GB of memory for the local model.
 
 ```bash
-git clone https://github.com/shamakkkkkk/rag-assistant.git
-cd rag-assistant
+git clone https://github.com/shamakkkkkk/rag-document-assistant.git
+cd rag-document-assistant
 docker compose up --build
 ```
 
